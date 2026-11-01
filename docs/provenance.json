@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "recorded_date": "2026-11-02",
+  "implementation_sources": [
+    {
+      "repository": "https://github.com/mmporong/rby1-assembly-lab",
+      "commit": "faf863923009ff2ffa147bf404309c681739d42d",
+      "commit_scope": "verified_local_commit_remote_availability_not_required",
+      "files_sha256": {
+        "scripts/rj45_physical_cable.py": "8a88ef6273af9e23f50a803b3a57349af5de9f11e7517047d3c3042cc38ffa6a",
+        "scripts/smoke_rj45_physical_cable.py": "98ebeedd44ffa5ada1eb37e70927c5272e12111d3113dc3917237d6af59670dd",
+        "tests/test_rj45_physical_cable.py": "90224b04cb2258bd22249ece99d7a8d1d8a6ff02105f268e06e9f0275d2cff21"
+      },
+      "adaptations": [
+        "package imports and generic plug/anchor interface",
+        "removed old environment and RJ45 metadata wrapper",
+        "caller numpy direction array is not mutated",
+        "pre-launch and in-loop timezone-aware deadline validation",
+        "fresh output directory required before Isaac startup; stale evidence preserved"
+      ]
+    }
+  ],
+  "portfolio_predecessor": {
+    "repository": "https://github.com/mmporong/rby1-tray-lab",
+    "verified_local_commit": "8a462affd87a662184a86700467e6f9c11659892",
+    "relationship": "prior bimanual/torso transport experience; controller code not ported",
+    "simulator": "MuJoCo",
+    "recorded_linkedin_post": "https://www.linkedin.com/feed/update/urn:li:activity:7519744958887669760/",
+    "verified_remote_main": "8a462affd87a662184a86700467e6f9c11659892"
+  },
+  "target_runtime": {
+    "isaac_sim": "5.1.0",
+    "isaac_lab": "2.3.0",
+    "physics_backend": "PhysX"
+  },
+  "verification": {
+    "environment": "isolated Python 3.11 virtual environment installed from pyproject optional test dependencies",
+    "pytest": {
+      "command": ".venv/bin/python -m pytest -q",
+      "passed": 36,
+      "skipped": 0
+    },
+    "syntax": {
+      "command": ".venv/bin/python -m compileall -q src tests",
+      "exit_code": 0
+    },
+    "static": {
+      "command": "uvx --from ruff ruff check --select E9,F63,F7,F82 src tests",
+      "exit_code": 0
+    },
+    "module_cli": {
+      "command": ".venv/bin/python -m rby1_cable_assembly --config configs/task.json --output artifacts/layouts-v1.json",
+      "case_count": 27,
+      "physics_admitted": false,
+      "ppo_trained": false
+    },
+    "installed_entry_point": "rby1-cable-plan executed successfully",
+    "isaac_smoke_help": "executed without importing Isaac runtime",
+    "isaac_force_smoke_executed": false,
+    "full_robot_task_executed": false,
+    "ppo_training_executed": false,
+    "tested_files_sha256": {
+      "configs/task.json": "9ec26b75a38aa3fe20dba9104d58de65d482e85bd30ef3c0cbd2c6dbad9719be",
+      "src/rby1_cable_assembly/__init__.py": "2b9fc67ffa7f319c6311a987a38590f0c1b25734709a0621457d3123296f4ae9",
+      "src/rby1_cable_assembly/__main__.py": "891d4c11f17a7705c73179e3b7feee7f65618104a66c376372ee49670a1dfae1",
+      "src/rby1_cable_assembly/layouts.py": "dc1c2b4dabe569898405940da69fae61ec4bcacffea17cc98cc0f9b56aa1630f",
+      "src/rby1_cable_assembly/physical_cable.py": "1ac4aad3ada3170647cbd2b0e95f6ccf22c6891124b732ca0ad8ac368f60495e",
+      "src/rby1_cable_assembly/smoke.py": "31e6262a7d6b13d4492f59249053922b8e1b0254c3bd4ab01f46205aee6b2093",
+      "tests/test_layouts.py": "2fc5916e12b82ac906777689b73e608572ec071bfc016c037aa57e9645e45ee1",
+      "tests/test_physical_cable.py": "ea1d8b7aed126a3f3c3db253cf949a35005fafe1bf3e8431fc4b15f357af5cf4"
+    }
+  },
+  "asset_copies": [],
+  "parameter_provenance": {
+    "configs/task.json": "simulation design assumptions, not hardware measurements or admitted layouts",
+    "physical_cable_defaults": "inherited rigid-link prototype assumptions; bending/torsional stiffness not calibrated"
+  }
+}

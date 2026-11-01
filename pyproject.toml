@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rby1-cable-assembly-lab"
+version = "0.1.0"
+description = "Height-varying bimanual cable assembly experiment tools for RB-Y1"
+requires-python = ">=3.11,<3.12"
+dependencies = ["numpy==1.26.0"]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<9", "usd-core==25.5.1"]
+
+[project.scripts]
+rby1-cable-plan = "rby1_cable_assembly.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
