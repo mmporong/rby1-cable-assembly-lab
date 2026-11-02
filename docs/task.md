@@ -25,7 +25,7 @@
 
 플러그 받침, 어댑터 rail, 케이블 tray와 가이드의 받침 9개는 작업대 경계에서 9mm 이상 안쪽에 있어야 한다. 작업대의 runtime local scale은 `(0.9, 0.65, 0.4)`이며, 공식 에셋 루트의 90도 회전을 반영한 world Y 경계는 ±0.4095m, world X 앞 경계는 0.377535m다. 케이블의 첫 6개 링크와 가이드는 -Y 방향으로 놓고 이후 자유단을 +X 방향 tray로 돌린다. 조립 위치에는 정적 지지 rail을 두지 않고, 왼손이 어댑터를 든 채 공중 목표를 유지한다. 기존 접촉 평가, 1N 금지 접촉과 25N hard limit은 그대로 사용한다.
 
-결합 DLS는 바깥쪽 관절 한계에 걸린 축을 reduced Jacobian에서 제외하고 남은 축으로 목표를 다시 푼다. ALIGN에서는 raw 목표가 끝 관절각에 닿은 축을 경계에 유지하고, 남은 축의 reduced Jacobian을 다시 계산한다. 경계에 고정한 축은 측정 움직임이 0이라고 가정하며, 그 축의 가상 움직임을 남은 task 오차에서 빼지 않는다. 양손의 선형 오차 성분이 모두 0.002m 미만이고 각도 오차 성분이 모두 0.01rad 미만이면 nullspace 움직임을 끈다. 이 구간의 bounded persistent raw reference는 자유 축의 DLS primary 변화량만 gain 0.25로 누적하고 포화 축은 제외한다. phase·retry·gate 상태가 바뀌면 reference를 다시 초기화하며, 물리 한계·중력 보정 후 여유 범위·기존 0.005rad step 안에서 clamp한다. 모든 제어축의 raw 범위는 물리 관절 한계와 중력 보정 후 범위의 교집합이며, runtime report에는 실제 20개 관절 이름과 물리 한계를 남긴다. `torso_1`의 0.94rad 상한은 제어기 내부 작업공간 제한이며 최종 drive target에도 적용한다. 기존 PhysX drive gain·속도·timeout, 평가 기준과 source clearance step 0.04rad는 바꾸지 않는다. 0.94rad는 `torso_0`을 ±0.25rad로 가정하고 `link_torso_1` 캡슐과 작업대 AABB만 계산해 정한 시뮬레이션 값이다. 실물 관절 한계나 전체 링크의 충돌 회피를 보장하지 않는다.
+결합 DLS는 바깥쪽 관절 한계에 걸린 축을 경계에 유지하고 남은 축의 reduced Jacobian으로 목표를 다시 푼다. 수직 상승 진입 시점의 양쪽 손목 XY와 quaternion은 latch한다. Z 목표는 측정한 플러그·어댑터 pose에서 손목 안전 높이를 계산해 매 step 갱신하므로 fixed safe Z나 XYZ 전체 latch가 아니다. gate를 벗어나거나 reset하면 pose latch를 푼다. raw 목표 포화 boundary-hold active-set은 측정 clearance에 도달한 후 결합 제어가 활성화된 PREGRASP·CLOSE·CHECK_LIFT·ALIGN에 같은 방식으로 적용한다. 초기 clearance 자세 이동과 INSERT·ABORT는 제외한다. 양손의 선형 오차 성분이 모두 0.002m 미만이고 각도 오차 성분이 모두 0.01rad 미만이면 nullspace 움직임을 끈다. 이 구간의 bounded persistent raw reference는 자유 축의 DLS primary 변화량만 gain 0.25로 누적하고 포화 축은 제외한다. phase·retry·gate 상태가 바뀌면 reference를 다시 초기화하며, 물리 한계·중력 보정 후 여유 범위·기존 0.005rad step 안에서 clamp한다. 모든 제어축의 raw 범위는 물리 관절 한계와 중력 보정 후 범위의 교집합이며, runtime report에는 실제 20개 관절 이름과 물리 한계를 남긴다. `torso_1`의 0.94rad 상한은 제어기 내부 작업공간 제한이며 최종 drive target에도 적용한다. INSERT에서는 양팔 14축의 raw command와 저장 reference를 각각 clamp한다. 허용 범위는 측정 각도에서 `min(남은 effort headroom, 0.005rad)`만큼 떨어진 구간과 중력 보정을 예약한 물리 범위의 교집합이다. 0.005rad는 실제 속도 제한이 아니라 현재 측정 각도와 raw 목표 사이의 최대 오프셋이다. 기존 PhysX drive gain·속도·timeout과 평가 기준은 바꾸지 않는다. 0.94rad는 `torso_0`을 ±0.25rad로 가정하고 `link_torso_1` 캡슐과 작업대 AABB만 계산해 정한 시뮬레이션 값이다. 실물 관절 한계나 전체 링크의 충돌 회피를 보장하지 않는다.
 
 ## 케이블 물리
 
@@ -77,7 +77,7 @@ A/B 힘 전달 성공, 전체 태스크 성공, PPO 개선은 별개의 주장�
 
 `--video-presentation`은 `--record-video`와 함께 쓰는 선택 기능이다. 해상도를 생략하면 기본 1920×1080의 +X 정면 전체 구도로 시작하며, ALIGN 또는 INSERT에서 양손 파지, 두 물체 사이 거리, 조립 목표까지의 거리가 3회 연속 조건을 만족하면 가까운 구도로 바꾼다. 거리가 다시 벌어지거나 ABORT에 들어가면 전체 구도로 돌아간다. 카메라 전환은 측정 snapshot만 읽고 제어·물리·성공 판정을 바꾸지 않는다.
 
-바닥은 무광 slate 시각 재질을 사용한다. collider, purpose, physics material binding은 적용 전후 지문을 대조하며 달라지면 실행을 중단한다. 종료 프레임은 `_get_dones`에서 만든 terminal snapshot을 자동 reset 전에 기록한다. CPU 테스트와 USD 메모리 stage 검증을 마쳤고, 실제 GPU의 960×540 첫 프레임에서 slate 바닥과 grid 제거를 확인했다. 최종 1920×1080 출력, 가까운 구도 전환, 팔 가림과 종료 프레임은 아직 검증하지 않았다.
+바닥은 무광 slate 시각 재질을 사용한다. collider, purpose, physics material binding은 적용 전후 지문을 대조하며 달라지면 실행을 중단한다. 종료 프레임은 `_get_dones`에서 만든 terminal snapshot을 자동 reset 전에 기록한다. o 실행의 960×540 영상에서 slate 바닥, 한 차례 close 전환과 3,600 step의 종료 프레임을 확인했다. 기존 close 구도는 연결부가 손과 몸통에 가려졌다. r 실행에서 기본 1920×1080 출력과 낮은 close 구도·32mm 렌즈의 render-only 감사 이미지를 확인했다. r은 PREGRASP에서 종료돼 영상 중 close 전환과 연결부 가림 해소는 검증하지 못했다.
 
 ## 현재 검증 범위
 
@@ -93,4 +93,6 @@ raw 목표가 포화된 축을 경계에 유지하는 제어는 ALIGN까지 진�
 
 정렬 근처에서 nullspace 선호 자세를 현재 측정값으로 바꾸고, 모든 제어축의 raw 범위를 물리 한계와 중력 보정 후 범위의 교집합으로 제한한 n 실행도 GPU에서 끝까지 수행했다. 실제 20개 관절 이름과 물리 한계가 runtime report에 기록됐다. 2,821 step과 94.0333초 동안 양손 파지와 금지 접촉 peak 0N을 유지했지만 retry limit으로 종료됐고, 종료 횡오차는 0.000302957m, 깊이는 -0.00625343m였다. 정렬과 삽입은 성공하지 않았다. 이 한 실행으로 변경 항목의 인과 효과를 판단하지 않는다.
 
-현재 source에는 정렬 근처의 bounded persistent raw reference가 추가됐다. 자유 축 DLS primary 변화량만 누적하고 포화 축은 제외하며, 상태 전환 때 reference를 다시 초기화하고 경계에서 누적을 제한하는 계약은 CPU 테스트를 통과했다. o 실행은 GPU에서 진행 중이며 첫 프레임까지 확인했지만 태스크 결과는 아직 나오지 않았다. 정렬 오차나 성공 여부가 달라졌다고 판단하지 않는다. 사전 검사에서 거부된 실행과 운영자가 중단한 실행은 태스크 실패 통계에서 제외한다. 단일 case의 실패를 높이 변화 전체 태스크의 결과나 성공률로 일반화하지 않는다.
+bounded persistent raw reference를 적용한 o 실행은 3,600 step과 약 120.0초 동안 양손 파지와 금지 접촉 peak 0N을 유지해 INSERT에 들어갔지만 episode timeout으로 종료됐다. 영상 timeline은 마지막 프레임 hold를 포함해 120.0333초다. 종료 깊이는 0.00262367m였고 독립 평가는 valid=true, success=false였다. 이 한 실행으로 변경 항목의 인과 효과를 판단하지 않는다.
+
+현재 commit `c243f12`의 제어기는 측정 clearance 이후 PREGRASP·CLOSE·CHECK_LIFT·ALIGN의 모든 결합 제어 row에 boundary-hold active-set을 적용한다. s의 원본 runner 판정은 `latched target drifted` assertion으로 invalid이며 이 판정은 보존한다. 사후 독립 검토는 child report의 2,101 step `pregrasp_timeout`을 valid failure로 분리했고, runner가 매 step 다시 계산하는 Z를 XYZ latch 표식으로 검사한 것을 false positive 원인으로 확인했다. 샘플된 수직 상승 구간에서 XY와 quaternion drift는 0이었고 동적 safe Z의 최대 변화는 약 1.19µm였다. 이 사후 검토는 s runner를 정상 완료로 바꾸지 않는다. 같은 높은 case의 t는 현재 제어기로 수직 상승을 통과해 상승 후 PREGRASP 접근을 진행했으나 70.0333초 안에 완료하지 못했다. 2,101 step의 `pregrasp_timeout`, valid=true, success=false로 종료됐고 INSERT에는 진입하지 않았다. q와 r·s·t는 제어기 버전과 판정 범위가 다르므로 합산 성공률을 계산하지 않는다. 27개 높이 조합도 실행 후보일 뿐 전체 검증 결과가 아니다.

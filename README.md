@@ -17,7 +17,7 @@
 
 ## 제어와 선택적 강화학습
 
-높이별 PREGRASP는 충돌 검사를 거친 양팔 자세에 측정 관절값이 도달했는지 먼저 확인한다. 이어 양손을 수직으로 올린 뒤, 몸통 6축과 양팔 14축을 함께 푸는 결합 DLS 제어기로 공급 위치에 접근한다. 바깥쪽 관절 한계에 걸린 축은 reduced Jacobian 풀이에서 제외하고 나머지 축으로 목표를 다시 푼다. ALIGN에서는 raw 목표가 끝 관절각에 닿은 축을 경계에 유지한 채, 남은 축의 reduced Jacobian을 다시 계산한다. 경계에 고정한 축의 측정 움직임은 0으로 보고, 그 축의 가상 움직임을 남은 task 오차에서 빼지 않는다. 정렬 오차가 작아지면 nullspace 움직임을 끄고, 자유 축의 DLS primary 변화량만 gain 0.25로 누적하는 bounded raw reference를 사용한다. 포화 축은 누적에서 제외하며, phase·retry·gate 상태가 바뀌면 reference를 다시 초기화한다. 물리 한계와 중력 보정 후 여유 범위에서 clamp해 windup을 막는다. INSERT는 기존 RJ45 기준 제어 경로와 몸통 hold를 유지한다. 0.005rad 명령 변화 상한, 기존 PhysX drive gain·속도·timeout, source clearance step 0.04rad, 접촉 판정과 1N 금지 접촉·25N hard limit은 바꾸지 않았다.
+높이별 PREGRASP는 충돌 검사를 거친 양팔 자세에 측정 관절값이 도달했는지 먼저 확인한다. 수직 상승 진입 시점의 양쪽 손목 XY와 quaternion은 latch하고, Z 목표는 측정한 물체 pose에서 계산한 안전 높이로 매 step 갱신한다. 따라서 고정 XYZ나 고정 safe Z를 추종하는 제어가 아니다. gate를 벗어나거나 reset하면 latch를 푼다. 측정 clearance에 도달한 후 PREGRASP·CLOSE·CHECK_LIFT·ALIGN의 결합 제어 전체에 raw 목표 포화 boundary-hold active-set을 적용한다. 초기 clearance 자세 이동과 INSERT·ABORT는 적용 범위에서 빠져 있다. 관절 한계에 걸린 축은 경계에 유지하고 남은 축의 reduced Jacobian으로 목표를 다시 푼다. 정렬 오차가 작아지면 nullspace 움직임을 끄고, 자유 축의 DLS primary 변화량만 gain 0.25로 누적하는 bounded raw reference를 사용한다. INSERT는 기존 RJ45 기준 제어 경로와 몸통 hold를 유지한다. 양팔 14축의 0.005rad 제한은 속도 제한이 아니라 현재 측정 각도에서 raw 목표까지의 최대 오프셋이다. 기존 PhysX drive gain·속도·timeout, 접촉 판정과 1N 금지 접촉·25N hard limit은 바꾸지 않았다.
 
 강화학습은 기준 제어가 반복적으로 실패하는 구간과 개선 목표가 확인될 때 선택하는 후속 실험이다. 필요하면 정렬·삽입의 작은 잔차 보정을 학습하고 같은 높이·seed에서 기준 제어와 비교한다. 기존 `rby1-assembly-lab`의 PPO 3/8·무보정 2/8은 이 저장소의 결과로 사용하지 않는다.
 
@@ -113,13 +113,16 @@ python -m rby1_cable_assembly.height_baseline \
   --output-dir artifacts/height-case
 ```
 
-게시용 영상이 필요하면 `--record-video --video-presentation`을 함께 준다. 해상도를 생략하면 기본 1920×1080으로 기록하며, +X 방향의 전체 장면에서 시작해 ALIGN 또는 INSERT에서 양손 파지와 물체 위치 조건이 3회 연속 확인되면 가까운 구도로 바꾼다. 바닥은 collider와 물리 재질을 보존한 채 무광 slate 시각 재질만 적용한다. 종료 프레임은 자동 reset 전에 남기도록 구현했다. 실제 GPU 실행의 960×540 첫 프레임에서 slate 바닥과 grid 제거는 확인했지만, 최종 1920×1080 출력, 가까운 구도 전환, 팔 가림과 종료 프레임은 아직 검증하지 않았다.
+현재 장면은 플러그 받침, 어댑터 rail, 케이블 tray와 가이드를 작업대 경계 안쪽에 둔다. 첫 6개 케이블 링크는 -Y로 곧게 놓고 자유단을 +X 방향 tray로 돌린다. 조립 위치는 정적 rail이 없는 공중 목표로, 왼손이 어댑터를 든 상태에서 연결하는 조건이다. 현재 구현은 두 손이 함께 접근·파지하며, 원래 계획한 오른손 플러그 회수 후 왼손 어댑터 회수 순서는 아직 구현하지 않았다.
 
-높이별 장면은 플러그 받침, 어댑터 rail, 케이블 tray와 가이드의 받침 9개가 작업대 경계에서 9mm 이상 안쪽에 있는지 runtime gate로 검사한다. 작업대의 runtime local scale은 `(0.9, 0.65, 0.4)`이며, 공식 에셋 루트의 90도 회전을 반영한 world Y 경계는 ±0.4095m, world X 앞 경계는 0.377535m다. 케이블의 첫 6개 링크는 -Y로 곧게 빼고 이후 자유단을 +X 방향 tray로 돌린다. 조립 위치는 정적 rail이 없는 공중 목표이며, 파지한 어댑터를 왼손이 유지하는 조건이다.
+게시용 기록은 선택 기능이다. 해상도를 생략하면 1920×1080으로 시작하고, ALIGN 또는 INSERT에서 파지·물체 위치 조건을 충족하면 가까운 구도로 바꾼다. 무광 slate 시각 재질만 적용하며 collider와 물리 재질은 보존한다. `q-demo-v2.mp4`는 q 실행의 실제 프레임만 사용한 실패 사례 편집본으로 독립 공개 검토를 통과했다. 연결부 확대는 같은 프레임을 crop한 것이며, 실패 종료와 파지 손실을 영상에 표시했다. 전체 삽입 성공 영상은 없다.
 
-공중 조립 장면으로 바꾼 단일 높이 case에서도 양손은 공급 위치 위까지 접근했지만 `link_torso_1`과 작업대의 금지 접촉으로 종료됐다. 이 결과를 바탕으로 `torso_1` 작업공간 상한을 0.94rad로 두었다. 이 값은 공식 RB-Y1의 `torso_0/1` FK, `link_torso_1` 캡슐과 작업대 AABB만 계산한 시뮬레이션 제어값이다. 실물 관절의 hard limit이나 다른 링크까지 포함한 충돌 안전을 뜻하지 않는다.
+| 높이 조건 | case·제어기 | 확인한 동작 | 독립 평가 결과 |
+|---|---|---|---|
+| 낮은 조건: 플러그 0.68m, 어댑터 0.72m, 조립 0.90m | `height-ead66448086f5320`, source135 | 접근→양손 파지·리프트→ALIGN→INSERT 진입 | 2,318 step, valid failure, `grasp_lost` |
+| 높은 조건: 플러그 0.82m, 어댑터 0.90m, 조립 1.02m | `height-a8d071a0cc5c902f`, source135 | 측정 clearance 도달 후 PREGRASP 수직 상승 진행 | 2,101 step, valid failure, `pregrasp_timeout` |
 
-작업공간 상한·중력 보정 예약·관절 active-set은 GPU에서 실행됐지만, 처음 실행은 케이블 가이드와 오른손 손가락이 닿아 파지 증거를 남기지 못했다. 가이드 배치를 고친 뒤에는 양손 접촉과 리프트가 확인됐고 금지 접촉 peak는 0N이었다. raw 목표 포화 처리와 고정 축 계산을 차례로 고친 실행도 양손 파지를 유지한 채 ALIGN까지 갔지만 retry limit으로 끝났다. 정렬 근처의 nullspace 움직임과 모든 제어축의 raw 범위를 제한한 n 실행도 2,821 step에서 `grasp_both=true`, 금지 접촉 peak 0N을 유지했으나 retry limit으로 종료됐다. bounded persistent raw reference를 넣은 o 실행은 GPU에서 진행 중이며 결과는 아직 확정되지 않았다. 정렬·삽입 성공으로 판단한 실행은 없다. 수치와 실행별 SHA는 [출처 기록](docs/provenance.json)에 있다.
+표의 두 실행은 source135의 다른 높이 case 각 1건이며 성공률로 합산하지 않는다. s와 t는 제어기 버전과 판정 범위가 다르므로 q·r과 합치지 않는다. 27개 높이 조합은 train·dev·eval 실행 후보 목록이며, 27개 조건의 물리 실행이나 성공 검증을 뜻하지 않는다. 현재까지 정렬·삽입 성공으로 판단한 높이 case는 없다. 실행별 수치와 SHA, s runner 판정의 사후 분리 검토는 [출처 기록](docs/provenance.json)에 남겼다.
 
 ## 이전 프로젝트와의 관계
 
