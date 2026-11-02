@@ -6,30 +6,40 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from rby1_cable_assembly.height_baseline import (
+    _arguments,
+    case_report,
+    rewrite_height_report,
+)
 from rby1_cable_assembly.height_controller import (
+    ALIGN_SETTLE_ANGULAR_ERROR_RAD,
+    ALIGN_SETTLE_LINEAR_ERROR_M,
+    ALIGNMENT_INTEGRAL_GAIN,
     ARM_DOF,
     CLEARANCE_POSTURE_TOLERANCE_RAD,
     CONTROLLED_DOF,
     TASK_DOF,
     TORSO_1_CONTROLLED_INDEX,
-    bounded_posture_targets,
+    alignment_settle_mask,
     bounded_joint_targets,
+    bounded_persistent_joint_reference,
+    bounded_posture_targets,
     clearance_posture_mask,
-    coupled_control_mask,
+    controlled_joint_ids,
+    controller_config,
     controller_motion_snapshot,
     controller_state_snapshot,
-    controller_config,
-    controlled_joint_ids,
+    coupled_control_mask,
     coupled_dls_step,
     initial_clearance_joint_positions,
     stack_bimanual_jacobian,
+    suppress_settle_nullspace,
     vertical_lift_mask,
     vertical_only_twist,
     workspace_applied_joint_targets,
     workspace_constrained_joint_limits,
     workspace_raw_reference_joint_limits,
 )
-from rby1_cable_assembly.height_baseline import _arguments, case_report, rewrite_height_report
 from rby1_cable_assembly.height_task import HeightCase, derive_case_overrides
 
 
@@ -116,6 +126,33 @@ def test_workspace_raw_limit_reserves_only_positive_gravity_bias():
     unchanged = np.ones(CONTROLLED_DOF, dtype=bool)
     unchanged[TORSO_1_CONTROLLED_INDEX] = False
     assert np.array_equal(raw_limits[:, unchanged], physical[:, unchanged])
+    assert np.array_equal(physical, original_limits)
+    assert np.array_equal(gravity_bias, original_bias)
+
+
+def test_raw_limits_reserve_all_joint_bias_signs_without_mutating_inputs():
+    physical = np.tile(
+        np.asarray((-2.0, 2.0), dtype=np.float64),
+        (3, CONTROLLED_DOF, 1),
+    )
+    magnitude = np.linspace(0.0001, 0.002, CONTROLLED_DOF)
+    gravity_bias = np.stack(
+        (magnitude, -magnitude, np.zeros(CONTROLLED_DOF)), axis=0
+    )
+    original_limits = physical.copy()
+    original_bias = gravity_bias.copy()
+
+    reserved = workspace_raw_reference_joint_limits(
+        physical, None, gravity_bias
+    )
+
+    assert np.allclose(reserved[0, :, 0], physical[0, :, 0])
+    assert np.allclose(reserved[0, :, 1], physical[0, :, 1] - magnitude)
+    assert np.allclose(reserved[1, :, 0], physical[1, :, 0] + magnitude)
+    assert np.allclose(reserved[1, :, 1], physical[1, :, 1])
+    assert np.array_equal(reserved[2], physical[2])
+    assert np.all(reserved[0, :, 1] + gravity_bias[0] <= physical[0, :, 1])
+    assert np.all(reserved[1, :, 0] + gravity_bias[1] >= physical[1, :, 0])
     assert np.array_equal(physical, original_limits)
     assert np.array_equal(gravity_bias, original_bias)
 
@@ -278,12 +315,293 @@ def test_align_target_saturation_holds_boundary_and_retracks_with_free_joint():
     assert diagnostics["target_saturated_joint_count"].tolist() == [1]
     assert diagnostics["outward_saturated_joint_count"].tolist() == [0]
     assert diagnostics["joint_limit_active_set_iterations"].tolist() == [1]
+    assert diagnostics["fixed_joint_mask"][0, TORSO_1_CONTROLLED_INDEX]
+    assert diagnostics["scaled_free_joint_delta_rad"][
+        0, TORSO_1_CONTROLLED_INDEX
+    ] == pytest.approx(0.0)
+    assert diagnostics["scaled_free_joint_delta_rad"][0, 0] == pytest.approx(0.004)
     for value, original in zip(
         (jacobian, twist, current, preferred, limits, headroom),
         originals,
         strict=True,
     ):
         assert np.array_equal(value, original)
+
+
+def test_boundary_hold_is_not_counted_as_measured_task_motion():
+    jacobian, twist, current, preferred, limits = _problem()
+    jacobian[:] = 0.0
+    jacobian[0, 0, 0] = 1.0
+    jacobian[0, 0, 1] = 1.0
+    twist[0, 0] = 0.002
+    limits[0, 1] = (-1.0, 1.0)
+    current[0, 1] = 0.9998
+    preferred[:] = current
+    originals = tuple(
+        value.copy() for value in (jacobian, twist, current, preferred, limits)
+    )
+
+    delta, diagnostics = _solve(
+        jacobian,
+        twist,
+        current,
+        preferred,
+        limits,
+        max_joint_delta_rad=0.005,
+        nullspace_gain=0.0,
+        target_saturation_active=True,
+        return_diagnostics=True,
+    )
+
+    assert delta[0, 1] == pytest.approx(0.0002)
+    assert current[0, 1] + delta[0, 1] == pytest.approx(1.0)
+    assert delta[0, 0] == pytest.approx(0.002 / (1.0 + 0.01**2))
+    assert diagnostics["target_saturated_joint_count"].tolist() == [1]
+    # If the held joint does not physically move, the free joint still tracks
+    # the full task request instead of leaving a boundary-current offset.
+    assert delta[0, 0] == pytest.approx(0.0019998, abs=1.0e-7)
+    for value, original in zip(
+        (jacobian, twist, current, preferred, limits), originals, strict=True
+    ):
+        assert np.array_equal(value, original)
+
+
+def test_alignment_reference_enters_bumpless_then_accumulates_free_primary_delta():
+    current = np.zeros((1, CONTROLLED_DOF), dtype=np.float64)
+    limits = np.tile(
+        np.asarray((-0.02, 0.02), dtype=np.float64),
+        (1, CONTROLLED_DOF, 1),
+    )
+    headroom = np.full_like(current, 0.005)
+    base_targets = current.copy()
+    base_targets[0, 0] = 0.001
+    free_primary = np.zeros_like(current)
+    free_primary[0, 0] = 0.001
+    fixed = np.zeros_like(current, dtype=bool)
+    enabled = np.asarray([True])
+    originals = tuple(
+        value.copy()
+        for value in (
+            current,
+            limits,
+            headroom,
+            base_targets,
+            free_primary,
+            fixed,
+            enabled,
+        )
+    )
+
+    targets, reference, active, previous_fixed, diagnostics = (
+        bounded_persistent_joint_reference(
+            reference=current,
+            active=np.asarray([False]),
+            previous_fixed_mask=fixed,
+            current=current,
+            bounded_targets=base_targets,
+            free_primary_delta=free_primary,
+            fixed_mask=fixed,
+            enabled=enabled,
+            reset=np.asarray([False]),
+            position_limits=limits,
+            position_headroom=headroom,
+            gain=ALIGNMENT_INTEGRAL_GAIN,
+            max_joint_delta_rad=0.005,
+        )
+    )
+
+    assert np.array_equal(targets, base_targets)
+    assert np.array_equal(reference, base_targets)
+    assert active.tolist() == [True]
+    assert diagnostics["alignment_integral_reinitialized"].tolist() == [True]
+    assert diagnostics["alignment_integral_free_joint_count"].tolist() == [0]
+
+    targets, reference, active, previous_fixed, diagnostics = (
+        bounded_persistent_joint_reference(
+            reference=reference,
+            active=active,
+            previous_fixed_mask=previous_fixed,
+            current=current,
+            bounded_targets=base_targets,
+            free_primary_delta=free_primary,
+            fixed_mask=fixed,
+            enabled=enabled,
+            reset=np.asarray([False]),
+            position_limits=limits,
+            position_headroom=headroom,
+            gain=ALIGNMENT_INTEGRAL_GAIN,
+            max_joint_delta_rad=0.005,
+        )
+    )
+
+    assert targets[0, 0] == pytest.approx(0.00125)
+    assert reference[0, 0] == pytest.approx(0.00125)
+    assert diagnostics["alignment_integral_reinitialized"].tolist() == [False]
+    assert diagnostics["alignment_integral_free_joint_count"].tolist() == [20]
+    state = controller_state_snapshot(
+        clearance_posture_reached=np.asarray([True]),
+        pregrasp_lift_reached=np.asarray([True]),
+        vertical_lift_active=np.asarray([False]),
+        coupled_control_active=np.asarray([True]),
+        controlled_joint_current=current,
+        controlled_joint_targets=targets,
+        coupled_diagnostics=diagnostics,
+    )
+    assert state["alignment_integral_active"].tolist() == [True]
+    assert state["alignment_integral_reference_rad"][0, 0] == pytest.approx(
+        0.00125
+    )
+    for value, original in zip(
+        (current, limits, headroom, base_targets, free_primary, fixed, enabled),
+        originals,
+        strict=True,
+    ):
+        assert np.array_equal(value, original)
+
+
+def test_alignment_reference_rebases_fixed_state_changes_without_integrating_axis():
+    current = np.zeros((1, CONTROLLED_DOF), dtype=np.float64)
+    limits = np.tile(
+        np.asarray((-0.02, 0.02), dtype=np.float64),
+        (1, CONTROLLED_DOF, 1),
+    )
+    headroom = np.full_like(current, 0.005)
+    base_targets = current.copy()
+    base_targets[0, 0] = 0.001
+    reference = current.copy()
+    reference[0, 0] = 0.003
+    free_primary = np.zeros_like(current)
+    free_primary[0, 0] = 0.005
+    previous_fixed = np.zeros_like(current, dtype=bool)
+    fixed = previous_fixed.copy()
+    fixed[0, 0] = True
+
+    targets, reference, active, previous_fixed, diagnostics = (
+        bounded_persistent_joint_reference(
+            reference=reference,
+            active=np.asarray([True]),
+            previous_fixed_mask=previous_fixed,
+            current=current,
+            bounded_targets=base_targets,
+            free_primary_delta=free_primary,
+            fixed_mask=fixed,
+            enabled=np.asarray([True]),
+            reset=np.asarray([False]),
+            position_limits=limits,
+            position_headroom=headroom,
+            gain=ALIGNMENT_INTEGRAL_GAIN,
+            max_joint_delta_rad=0.005,
+        )
+    )
+
+    assert targets[0, 0] == pytest.approx(0.001)
+    assert reference[0, 0] == pytest.approx(0.001)
+    assert diagnostics["alignment_integral_rebased_joint_count"].tolist() == [1]
+    assert diagnostics["alignment_integral_free_joint_count"].tolist() == [19]
+
+    free_again = np.zeros_like(fixed)
+    targets, reference, active, previous_fixed, diagnostics = (
+        bounded_persistent_joint_reference(
+            reference=reference,
+            active=active,
+            previous_fixed_mask=previous_fixed,
+            current=current,
+            bounded_targets=base_targets,
+            free_primary_delta=free_primary,
+            fixed_mask=free_again,
+            enabled=np.asarray([True]),
+            reset=np.asarray([False]),
+            position_limits=limits,
+            position_headroom=headroom,
+            gain=ALIGNMENT_INTEGRAL_GAIN,
+            max_joint_delta_rad=0.005,
+        )
+    )
+    assert targets[0, 0] == pytest.approx(0.001)
+    assert reference[0, 0] == pytest.approx(0.001)
+    assert diagnostics["alignment_integral_rebased_joint_count"].tolist() == [1]
+    assert diagnostics["alignment_integral_free_joint_count"].tolist() == [19]
+
+
+def test_alignment_reference_resets_and_clamps_without_windup():
+    current = np.zeros((1, CONTROLLED_DOF), dtype=np.float64)
+    limits = np.tile(
+        np.asarray((-0.004, 0.004), dtype=np.float64),
+        (1, CONTROLLED_DOF, 1),
+    )
+    headroom = np.full_like(current, 0.003)
+    base_targets = current.copy()
+    free_primary = np.full_like(current, 0.005)
+    fixed = np.zeros_like(current, dtype=bool)
+    reference = current.copy()
+    active = np.asarray([False])
+    previous_fixed = fixed.copy()
+
+    for _ in range(20):
+        targets, reference, active, previous_fixed, diagnostics = (
+            bounded_persistent_joint_reference(
+                reference=reference,
+                active=active,
+                previous_fixed_mask=previous_fixed,
+                current=current,
+                bounded_targets=base_targets,
+                free_primary_delta=free_primary,
+                fixed_mask=fixed,
+                enabled=np.asarray([True]),
+                reset=np.asarray([False]),
+                position_limits=limits,
+                position_headroom=headroom,
+                gain=ALIGNMENT_INTEGRAL_GAIN,
+                max_joint_delta_rad=0.005,
+            )
+        )
+    assert np.all(reference == pytest.approx(0.003))
+    assert np.all(targets == pytest.approx(0.003))
+
+    targets, reference, active, previous_fixed, diagnostics = (
+        bounded_persistent_joint_reference(
+            reference=reference,
+            active=active,
+            previous_fixed_mask=previous_fixed,
+            current=current,
+            bounded_targets=base_targets,
+            free_primary_delta=free_primary,
+            fixed_mask=fixed,
+            enabled=np.asarray([True]),
+            reset=np.asarray([True]),
+            position_limits=limits,
+            position_headroom=headroom,
+            gain=ALIGNMENT_INTEGRAL_GAIN,
+            max_joint_delta_rad=0.005,
+        )
+    )
+    assert np.array_equal(targets, base_targets)
+    assert np.array_equal(reference, base_targets)
+    assert active.tolist() == [True]
+    assert diagnostics["alignment_integral_reinitialized"].tolist() == [True]
+
+    targets, reference, active, previous_fixed, diagnostics = (
+        bounded_persistent_joint_reference(
+            reference=reference,
+            active=active,
+            previous_fixed_mask=previous_fixed,
+            current=current,
+            bounded_targets=base_targets,
+            free_primary_delta=free_primary,
+            fixed_mask=fixed,
+            enabled=np.asarray([False]),
+            reset=np.asarray([False]),
+            position_limits=limits,
+            position_headroom=headroom,
+            gain=ALIGNMENT_INTEGRAL_GAIN,
+            max_joint_delta_rad=0.005,
+        )
+    )
+    assert np.array_equal(targets, base_targets)
+    assert np.array_equal(reference, current)
+    assert active.tolist() == [False]
+    assert not np.any(previous_fixed)
+    assert diagnostics["alignment_integral_active"].tolist() == [False]
 
 
 def test_stack_bimanual_jacobian_preserves_physx_rows_and_joint_order():
@@ -405,6 +723,14 @@ def test_controller_state_keeps_uncomputed_coupled_fields_none_during_lift():
     assert state["outward_saturated_joint_count"] is None
     assert state["target_saturated_joint_count"] is None
     assert state["joint_limit_active_set_iterations"] is None
+    assert state["near_alignment_nullspace_disabled"] is None
+    assert state["alignment_integral_active"] is None
+    assert state["alignment_integral_reinitialized"] is None
+    assert state["alignment_integral_rebased_joint_count"] is None
+    assert state["alignment_integral_fixed_joint_count"] is None
+    assert state["alignment_integral_free_joint_count"] is None
+    assert state["alignment_integral_clamped_joint_count"] is None
+    assert state["alignment_integral_reference_rad"] is None
 
 
 def test_motion_snapshot_compares_commanded_and_measured_jacobian_motion():
@@ -648,6 +974,40 @@ def test_vertical_only_twist_removes_xy_and_rotation_for_both_hands():
     assert result[0].tolist() == [0.0, 0.0, 2.0, 0.0, 0.0, 0.0,
                                   0.0, 0.0, 8.0, 0.0, 0.0, 0.0]
     assert np.array_equal(result[1], twist[1])
+
+
+def test_alignment_settle_requires_align_and_both_hands_inside_pose_error_gate():
+    phase = np.asarray([3, 2, 3, 3])
+    twist = np.zeros((4, TASK_DOF), dtype=np.float64)
+    twist[0, 0] = ALIGN_SETTLE_LINEAR_ERROR_M - 1.0e-6
+    twist[0, 9] = ALIGN_SETTLE_ANGULAR_ERROR_RAD - 1.0e-6
+    twist[1] = twist[0]
+    twist[2, 8] = ALIGN_SETTLE_LINEAR_ERROR_M
+    twist[3, 11] = ALIGN_SETTLE_ANGULAR_ERROR_RAD
+    assert alignment_settle_mask(
+        phase, twist, align_phase=3
+    ).tolist() == [True, False, False, False]
+
+
+def test_settle_preference_stops_nullspace_without_mutating_inputs():
+    jacobian, twist, current, preferred, limits = _problem(batch=2)
+    preferred[:, 15] = 1.0
+    original_preferred = preferred.copy()
+    original_current = current.copy()
+    mask = np.asarray([True, False])
+    settling_preferred = suppress_settle_nullspace(preferred, current, mask)
+    delta = _solve(
+        jacobian,
+        twist,
+        current,
+        settling_preferred,
+        limits,
+        nullspace_gain=0.1,
+    )
+    assert delta[0, 15] == 0.0
+    assert delta[1, 15] == pytest.approx(0.1)
+    assert np.array_equal(preferred, original_preferred)
+    assert np.array_equal(current, original_current)
 
 
 def test_height_cli_case_selection_is_unambiguous(tmp_path):

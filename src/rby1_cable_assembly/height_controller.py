@@ -8,17 +8,20 @@ target calculation through ALIGN with one 20-DoF solve.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Sequence
+from typing import Any
 
 import numpy as np
-
 
 CONTROLLED_DOF = 20
 TASK_DOF = 12
 ARM_DOF = 7
 TORSO_1_CONTROLLED_INDEX = 1
 CLEARANCE_POSTURE_TOLERANCE_RAD = 0.003
+ALIGN_SETTLE_LINEAR_ERROR_M = 0.002
+ALIGN_SETTLE_ANGULAR_ERROR_RAD = 0.01
+ALIGNMENT_INTEGRAL_GAIN = 0.25
 LEGACY_PREGRASP_KEYS = frozenset(
     {
         "torso_work_joint_positions_rad",
@@ -156,39 +159,47 @@ def workspace_raw_reference_joint_limits(
     torso_1_upper_rad: float | None,
     gravity_position_bias_rad: Any,
 ):
-    """Reserve positive gravity bias below the final torso_1 drive cap."""
+    """Intersect physical, gravity-shifted, and torso workspace raw ranges."""
 
-    result = workspace_constrained_joint_limits(
-        physical_limits, torso_1_upper_rad
-    )
-    if torso_1_upper_rad is None:
-        return result
     if gravity_position_bias_rad.shape != physical_limits.shape[:-1]:
         raise ValueError("gravity position bias must have shape B x 20")
     if hasattr(gravity_position_bias_rad, "clamp_min"):
-        positive_bias = gravity_position_bias_rad[
-            ..., TORSO_1_CONTROLLED_INDEX
-        ].clamp_min(0.0)
-        reserved_upper = result[..., TORSO_1_CONTROLLED_INDEX, 1].minimum(
-            torso_1_upper_rad - positive_bias
-        )
-        invalid = reserved_upper <= result[..., TORSO_1_CONTROLLED_INDEX, 0]
-        if bool(invalid.any()):
-            raise ValueError("gravity reservation leaves no torso_1 range")
+        result = physical_limits.clone()
+        positive_bias = gravity_position_bias_rad.clamp_min(0.0)
+        negative_bias = (-gravity_position_bias_rad).clamp_min(0.0)
+        result[..., 0] += negative_bias
+        result[..., 1] -= positive_bias
+        if bool((result[..., 0] >= result[..., 1]).any()):
+            raise ValueError("gravity reservation leaves no physical joint range")
     else:
         bias_np = np.asarray(gravity_position_bias_rad)
         if not np.isfinite(bias_np).all():
             raise RuntimeError("gravity position bias must be finite")
-        positive_bias = np.maximum(
-            bias_np[..., TORSO_1_CONTROLLED_INDEX], 0.0
-        )
-        reserved_upper = np.minimum(
-            result[..., TORSO_1_CONTROLLED_INDEX, 1],
-            torso_1_upper_rad - positive_bias,
-        )
-        if np.any(reserved_upper <= result[..., TORSO_1_CONTROLLED_INDEX, 0]):
-            raise ValueError("gravity reservation leaves no torso_1 range")
-    result[..., TORSO_1_CONTROLLED_INDEX, 1] = reserved_upper
+        result = np.array(physical_limits, copy=True)
+        positive_bias = np.maximum(bias_np, 0.0)
+        result[..., 0] += np.maximum(-bias_np, 0.0)
+        result[..., 1] -= positive_bias
+        if np.any(result[..., 0] >= result[..., 1]):
+            raise ValueError("gravity reservation leaves no physical joint range")
+    if torso_1_upper_rad is not None:
+        torso_positive_bias = positive_bias[..., TORSO_1_CONTROLLED_INDEX]
+        workspace_upper = torso_1_upper_rad - torso_positive_bias
+        if hasattr(result, "clamp"):
+            reserved_upper = result[..., TORSO_1_CONTROLLED_INDEX, 1].minimum(
+                workspace_upper
+            )
+            invalid = reserved_upper <= result[..., TORSO_1_CONTROLLED_INDEX, 0]
+            if bool(invalid.any()):
+                raise ValueError("gravity reservation leaves no torso_1 range")
+        else:
+            reserved_upper = np.minimum(
+                result[..., TORSO_1_CONTROLLED_INDEX, 1], workspace_upper
+            )
+            if np.any(
+                reserved_upper <= result[..., TORSO_1_CONTROLLED_INDEX, 0]
+            ):
+                raise ValueError("gravity reservation leaves no torso_1 range")
+        result[..., TORSO_1_CONTROLLED_INDEX, 1] = reserved_upper
     return result
 
 
@@ -330,6 +341,44 @@ def vertical_only_twist(twist: Any, mask: Any):
     return result
 
 
+def alignment_settle_mask(
+    phase: Any,
+    twist: Any,
+    *,
+    align_phase: int,
+):
+    """Select ALIGN rows whose raw two-hand pose error is near assembly."""
+
+    if twist.ndim != 2 or twist.shape[1] != TASK_DOF:
+        raise ValueError("alignment settle twist must have shape B x 12")
+    if phase.shape != (twist.shape[0],):
+        raise ValueError("alignment settle phase must have one value per environment")
+    if hasattr(twist, "abs"):
+        linear = twist[:, [0, 1, 2, 6, 7, 8]].abs().amax(dim=1)
+        angular = twist[:, [3, 4, 5, 9, 10, 11]].abs().amax(dim=1)
+    else:
+        twist_np = np.asarray(twist)
+        linear = np.max(np.abs(twist_np[:, [0, 1, 2, 6, 7, 8]]), axis=1)
+        angular = np.max(np.abs(twist_np[:, [3, 4, 5, 9, 10, 11]]), axis=1)
+    return (
+        (phase == align_phase)
+        & (linear < ALIGN_SETTLE_LINEAR_ERROR_M)
+        & (angular < ALIGN_SETTLE_ANGULAR_ERROR_RAD)
+    )
+
+
+def suppress_settle_nullspace(preferred: Any, current: Any, mask: Any):
+    """Use the measured posture as preference for selected settle rows."""
+
+    if preferred.shape != current.shape or preferred.shape[-1] != CONTROLLED_DOF:
+        raise ValueError("settle postures must have matching B x 20 shapes")
+    if mask.shape != (current.shape[0],):
+        raise ValueError("settle mask must have one value per environment")
+    result = preferred.clone() if hasattr(preferred, "clone") else np.array(preferred, copy=True)
+    result[mask] = current[mask]
+    return result
+
+
 def controller_state_snapshot(
     *,
     clearance_posture_reached: Any,
@@ -378,6 +427,30 @@ def controller_state_snapshot(
         ),
         "joint_limit_active_set_iterations": copied(
             diagnostics.get("joint_limit_active_set_iterations")
+        ),
+        "near_alignment_nullspace_disabled": copied(
+            diagnostics.get("near_alignment_nullspace_disabled")
+        ),
+        "alignment_integral_active": copied(
+            diagnostics.get("alignment_integral_active")
+        ),
+        "alignment_integral_reinitialized": copied(
+            diagnostics.get("alignment_integral_reinitialized")
+        ),
+        "alignment_integral_rebased_joint_count": copied(
+            diagnostics.get("alignment_integral_rebased_joint_count")
+        ),
+        "alignment_integral_fixed_joint_count": copied(
+            diagnostics.get("alignment_integral_fixed_joint_count")
+        ),
+        "alignment_integral_free_joint_count": copied(
+            diagnostics.get("alignment_integral_free_joint_count")
+        ),
+        "alignment_integral_clamped_joint_count": copied(
+            diagnostics.get("alignment_integral_clamped_joint_count")
+        ),
+        "alignment_integral_reference_rad": copied(
+            diagnostics.get("alignment_integral_reference_rad")
         ),
     }
 
@@ -466,6 +539,165 @@ def bounded_joint_targets(
     if joint_limit_margin_rad < 0 or np.any(lower >= upper):
         raise ValueError("bounded joint target margin leaves no valid position range")
     return np.maximum(np.minimum(current_np + delta_np, upper), lower)
+
+
+def bounded_persistent_joint_reference(
+    *,
+    reference: Any,
+    active: Any,
+    previous_fixed_mask: Any,
+    current: Any,
+    bounded_targets: Any,
+    free_primary_delta: Any,
+    fixed_mask: Any,
+    enabled: Any,
+    reset: Any,
+    position_limits: Any,
+    position_headroom: Any,
+    gain: float,
+    max_joint_delta_rad: float,
+    joint_limit_margin_rad: float = 0.0,
+):
+    """Accumulate free-primary ALIGN demand inside drive and raw bounds.
+
+    Entry and fixed/free transitions use the already bounded DLS target, so
+    enabling the persistent reference cannot introduce a target jump.  Only
+    continuing free joints integrate; fixed joints retain the active-set hold.
+    """
+
+    torch_input = hasattr(current, "detach")
+
+    def as_numpy(value: Any) -> np.ndarray:
+        if hasattr(value, "detach"):
+            return value.detach().cpu().numpy()
+        return np.asarray(value)
+
+    current_np = as_numpy(current)
+    reference_np = as_numpy(reference)
+    targets_np = as_numpy(bounded_targets)
+    free_delta_np = as_numpy(free_primary_delta)
+    limits_np = as_numpy(position_limits)
+    headroom_np = as_numpy(position_headroom)
+    fixed_np = as_numpy(fixed_mask).astype(bool, copy=False)
+    previous_fixed_np = as_numpy(previous_fixed_mask).astype(bool, copy=False)
+    active_np = as_numpy(active).astype(bool, copy=False)
+    enabled_np = as_numpy(enabled).astype(bool, copy=False)
+    reset_np = as_numpy(reset).astype(bool, copy=False)
+    batch = current_np.shape[0] if current_np.ndim == 2 else 0
+    expected = (batch, CONTROLLED_DOF)
+    if batch == 0 or current_np.shape != expected:
+        raise ValueError("persistent reference requires B x 20 current joints")
+    for name, value in (
+        ("reference", reference_np),
+        ("bounded targets", targets_np),
+        ("free primary delta", free_delta_np),
+        ("fixed mask", fixed_np),
+        ("previous fixed mask", previous_fixed_np),
+        ("position headroom", headroom_np),
+    ):
+        if value.shape != expected:
+            raise ValueError(f"persistent reference {name} must have shape B x 20")
+    if limits_np.shape != (batch, CONTROLLED_DOF, 2):
+        raise ValueError("persistent reference limits must have shape B x 20 x 2")
+    for name, value in (("active", active_np), ("enabled", enabled_np), ("reset", reset_np)):
+        if value.shape != (batch,):
+            raise ValueError(f"persistent reference {name} must have shape B")
+    numeric = (
+        current_np,
+        reference_np,
+        targets_np,
+        free_delta_np,
+        limits_np,
+        headroom_np,
+    )
+    if any(not np.isfinite(value).all() for value in numeric):
+        raise RuntimeError("persistent reference inputs must be finite")
+    if np.any(headroom_np < 0):
+        raise RuntimeError("persistent reference headroom cannot be negative")
+    if (
+        not isinstance(gain, (int, float))
+        or not np.isfinite(gain)
+        or gain < 0
+        or not isinstance(max_joint_delta_rad, (int, float))
+        or not np.isfinite(max_joint_delta_rad)
+        or max_joint_delta_rad <= 0
+        or not isinstance(joint_limit_margin_rad, (int, float))
+        or not np.isfinite(joint_limit_margin_rad)
+        or joint_limit_margin_rad < 0
+    ):
+        raise ValueError("persistent reference gains and margins are invalid")
+
+    lower = limits_np[:, :, 0] + joint_limit_margin_rad
+    upper = limits_np[:, :, 1] - joint_limit_margin_rad
+    if np.any(lower >= upper):
+        raise ValueError("persistent reference margin leaves no valid joint range")
+    motion_room = np.minimum(headroom_np, max_joint_delta_rad)
+    lower = np.maximum(lower, current_np - motion_room)
+    upper = np.minimum(upper, current_np + motion_room)
+    invalid_window = lower > upper
+    if np.any(invalid_window & enabled_np[:, None]):
+        raise RuntimeError("persistent reference has no feasible drive window")
+
+    entering = enabled_np & (~active_np | reset_np)
+    continuing = enabled_np & active_np & ~reset_np
+    changed = continuing[:, None] & (fixed_np != previous_fixed_np)
+    integrating = continuing[:, None] & ~fixed_np & ~changed
+    candidate = np.array(reference_np, copy=True)
+    candidate[entering] = targets_np[entering]
+    rebase = continuing[:, None] & (fixed_np | changed)
+    candidate[rebase] = targets_np[rebase]
+    candidate[integrating] += gain * free_delta_np[integrating]
+    clipped = np.maximum(np.minimum(candidate, upper), lower)
+    clamped = enabled_np[:, None] & ~np.isclose(
+        clipped, candidate, rtol=0.0, atol=np.finfo(current_np.dtype).eps * 16.0
+    )
+
+    output = np.array(targets_np, copy=True)
+    output[enabled_np] = clipped[enabled_np]
+    next_reference = np.array(current_np, copy=True)
+    next_reference[enabled_np] = clipped[enabled_np]
+    next_active = np.array(enabled_np, copy=True)
+    next_fixed = np.zeros_like(fixed_np)
+    next_fixed[enabled_np] = fixed_np[enabled_np]
+    diagnostics: dict[str, Any] = {
+        "alignment_integral_active": next_active.copy(),
+        "alignment_integral_reinitialized": entering.copy(),
+        "alignment_integral_rebased_joint_count": np.count_nonzero(changed, axis=1),
+        "alignment_integral_fixed_joint_count": np.count_nonzero(
+            fixed_np & enabled_np[:, None], axis=1
+        ),
+        "alignment_integral_free_joint_count": np.count_nonzero(
+            integrating, axis=1
+        ),
+        "alignment_integral_clamped_joint_count": np.count_nonzero(
+            clamped, axis=1
+        ),
+        "alignment_integral_reference_rad": next_reference.copy(),
+    }
+    if not torch_input:
+        return output, next_reference, next_active, next_fixed, diagnostics
+
+    import torch
+
+    def tensor(value: np.ndarray):
+        if np.issubdtype(value.dtype, np.bool_):
+            dtype = torch.bool
+        elif np.issubdtype(value.dtype, np.integer):
+            dtype = torch.long
+        else:
+            dtype = current.dtype
+        return torch.as_tensor(value, device=current.device, dtype=dtype)
+
+    tensor_diagnostics = {
+        key: tensor(value) for key, value in diagnostics.items()
+    }
+    return (
+        tensor(output),
+        tensor(next_reference),
+        tensor(next_active),
+        tensor(next_fixed),
+        tensor_diagnostics,
+    )
 
 
 def stack_bimanual_jacobian(
@@ -603,18 +835,17 @@ def coupled_dls_step(
     def reduced_candidate(
         env_index: int,
         fixed: np.ndarray,
-        fixed_delta: np.ndarray,
     ) -> np.ndarray:
         candidate = np.zeros(CONTROLLED_DOF, dtype=current_np.dtype)
         free = np.flatnonzero(~fixed)
         if free.size == 0:
             return candidate
         reduced_jacobian = jacobian_np[env_index][:, free]
-        residual_twist = twist_np[env_index].copy()
-        if np.any(fixed):
-            residual_twist -= (
-                jacobian_np[env_index][:, fixed] @ fixed_delta[fixed]
-            )
+        # A boundary hold is a position-drive demand, not observed motion.
+        # Treat held joints as stationary until measured state says otherwise;
+        # subtracting J @ (boundary - current) creates a phantom task step when
+        # gravity or payload keeps the joint below its commanded boundary.
+        residual_twist = twist_np[env_index]
         lhs = (
             reduced_jacobian @ reduced_jacobian.T
             + damping**2 * task_identity
@@ -653,7 +884,7 @@ def coupled_dls_step(
         if headroom_np is not None:
             motion_cap = np.minimum(motion_cap, headroom_np[env_index])
         for _ in range(CONTROLLED_DOF):
-            candidate = reduced_candidate(env_index, fixed, fixed_delta)
+            candidate = reduced_candidate(env_index, fixed)
             outward = (
                 (candidate < 0)
                 & (current_np[env_index] <= lower_safe[env_index])
@@ -744,7 +975,8 @@ def coupled_dls_step(
         np.ones((batch, 1), dtype=unscaled.dtype),
         np.min(ratio, axis=1, keepdims=True),
     )
-    delta_np = fixed_deltas + constrained * scale
+    scaled_free_delta = constrained * scale
+    delta_np = fixed_deltas + scaled_free_delta
     if not np.isfinite(delta_np).all():
         raise RuntimeError("coupled DLS produced a non-finite joint step")
     diagnostics = {
@@ -764,6 +996,8 @@ def coupled_dls_step(
             target_saturated, axis=1
         ),
         "joint_limit_active_set_iterations": active_set_iterations,
+        "fixed_joint_mask": fixed_masks.copy(),
+        "scaled_free_joint_delta_rad": scaled_free_delta.copy(),
     }
     if torch_input:
         import torch
@@ -784,7 +1018,7 @@ def make_height_controller_env_type(base_cls: type) -> type:
 
     import torch
     from isaaclab.utils.math import quat_apply, quat_box_minus
-    from rby1_assembly.isaac_env import AssemblyPhase, GRASP_CENTER_IN_WRIST_M
+    from rby1_assembly.isaac_env import GRASP_CENTER_IN_WRIST_M, AssemblyPhase
 
     class HeightCoupledControllerEnv(base_cls):
         def __init__(self, cfg, render_mode=None, **kwargs):
@@ -826,6 +1060,33 @@ def make_height_controller_env_type(base_cls: type) -> type:
             )
             self._height_last_coupled_diagnostics = None
             self._height_last_motion_diagnostics = None
+            controlled_current = self.robot.data.joint_pos[
+                :, self._height_controlled_joint_ids
+            ]
+            self._height_alignment_integral_reference = (
+                controlled_current.detach().clone()
+            )
+            self._height_alignment_integral_active = torch.zeros(
+                self.num_envs, dtype=torch.bool, device=self.device
+            )
+            self._height_alignment_integral_fixed_mask = torch.zeros(
+                (self.num_envs, CONTROLLED_DOF),
+                dtype=torch.bool,
+                device=self.device,
+            )
+            self._height_alignment_integral_retry_count = self._retry_count.clone()
+            self._height_last_alignment_integral_diagnostics = None
+
+        def _clear_height_alignment_integral(self, env_selector=None) -> None:
+            if env_selector is None:
+                env_selector = self.robot._ALL_INDICES
+            joint_ids = self._height_controlled_joint_ids
+            current = self.robot.data.joint_pos[:, joint_ids]
+            self._height_alignment_integral_reference[env_selector] = current[
+                env_selector
+            ]
+            self._height_alignment_integral_active[env_selector] = False
+            self._height_alignment_integral_fixed_mask[env_selector] = False
 
         def _preferred_posture(self, current):
             configured = self._height_controller_config.preferred_joint_positions_rad
@@ -876,6 +1137,10 @@ def make_height_controller_env_type(base_cls: type) -> type:
                     "height coupled controller accepts zero residual actions before INSERT"
                 )
             super()._pre_physics_step(actions)
+            retry_changed = (
+                self._retry_count != self._height_alignment_integral_retry_count
+            )
+            self._height_alignment_integral_retry_count[:] = self._retry_count
             clearance_target = torch.tensor(
                 self._height_initial_clearance,
                 device=self.device,
@@ -927,13 +1192,20 @@ def make_height_controller_env_type(base_cls: type) -> type:
             self._height_last_coupled_active = active.clone()
             self._height_last_vertical_lift_active = lifting_vertically.clone()
             if not torch.any(active):
+                self._clear_height_alignment_integral()
                 self._height_last_coupled_diagnostics = None
                 self._height_last_motion_diagnostics = None
+                self._height_last_alignment_integral_diagnostics = None
                 return
 
             left_twist, right_twist = self._desired_ee_twists()
             twist = torch.cat((left_twist, right_twist), dim=1)
             twist = vertical_only_twist(twist, lifting_vertically)
+            settling_alignment = alignment_settle_mask(
+                self._phase,
+                twist,
+                align_phase=int(AssemblyPhase.ALIGN),
+            )
             joint_ids = self._height_controlled_joint_ids
             jacobian = stack_bimanual_jacobian(
                 self.robot.root_physx_view.get_jacobians(),
@@ -968,7 +1240,11 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 jacobian,
                 twist,
                 current,
-                self._preferred_posture(current),
+                suppress_settle_nullspace(
+                    self._preferred_posture(current),
+                    current,
+                    settling_alignment,
+                ),
                 limits,
                 damping=config.damping,
                 max_joint_delta_rad=config.max_joint_delta_rad,
@@ -980,6 +1256,9 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 ),
                 return_diagnostics=True,
             )
+            diagnostics["near_alignment_nullspace_disabled"] = (
+                settling_alignment.clone()
+            )
             self._height_last_coupled_diagnostics = diagnostics
             targets = bounded_joint_targets(
                 current,
@@ -987,6 +1266,40 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 limits,
                 joint_limit_margin_rad=config.joint_limit_margin_rad,
             )
+            fixed_mask = torch.as_tensor(
+                diagnostics["fixed_joint_mask"],
+                device=self.device,
+                dtype=torch.bool,
+            )
+            free_primary_delta = torch.as_tensor(
+                diagnostics["scaled_free_joint_delta_rad"],
+                device=self.device,
+                dtype=current.dtype,
+            )
+            (
+                targets,
+                self._height_alignment_integral_reference,
+                self._height_alignment_integral_active,
+                self._height_alignment_integral_fixed_mask,
+                integral_diagnostics,
+            ) = bounded_persistent_joint_reference(
+                reference=self._height_alignment_integral_reference,
+                active=self._height_alignment_integral_active,
+                previous_fixed_mask=self._height_alignment_integral_fixed_mask,
+                current=current,
+                bounded_targets=targets,
+                free_primary_delta=free_primary_delta,
+                fixed_mask=fixed_mask,
+                enabled=settling_alignment,
+                reset=retry_changed,
+                position_limits=limits,
+                position_headroom=headroom,
+                gain=ALIGNMENT_INTEGRAL_GAIN,
+                max_joint_delta_rad=config.max_joint_delta_rad,
+                joint_limit_margin_rad=config.joint_limit_margin_rad,
+            )
+            self._height_last_alignment_integral_diagnostics = integral_diagnostics
+            diagnostics.update(integral_diagnostics)
             ee_body_ids = [self._left_ee_body_id, self._right_ee_body_id]
             self._height_last_motion_diagnostics = {
                 "desired_twist": twist.clone(),
@@ -1057,6 +1370,9 @@ def make_height_controller_env_type(base_cls: type) -> type:
                     )
                 )
                 snapshot["height_controller_state"] = state
+            terminal_mask = terminated | truncated
+            if torch.any(terminal_mask):
+                self._clear_height_alignment_integral(terminal_mask)
             return terminated, truncated
 
         def _reset_idx(self, env_ids=None) -> None:
@@ -1071,12 +1387,32 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 self._height_last_coupled_diagnostics = None
                 self._height_last_motion_diagnostics = None
                 self._height_clearance_posture_reached[env_ids] = False
+            if hasattr(self, "_height_alignment_integral_active"):
+                if env_ids is None:
+                    env_ids = self.robot._ALL_INDICES
+                self._clear_height_alignment_integral(env_ids)
+                self._height_alignment_integral_retry_count[env_ids] = (
+                    self._retry_count[env_ids]
+                )
+                self._height_last_alignment_integral_diagnostics = None
 
         def height_controller_report(self) -> dict[str, Any]:
             config = self._height_controller_config
             return {
                 "controller": "coupled_damped_least_squares",
                 "controlled_joint_order": "6_torso_7_left_arm_7_right_arm",
+                "controlled_joint_names": [
+                    self.robot.joint_names[joint_id]
+                    for joint_id in self._height_controlled_joint_ids
+                ],
+                "physical_joint_position_limits_rad": (
+                    self.robot.data.soft_joint_pos_limits[
+                        :, self._height_controlled_joint_ids
+                    ]
+                    .detach()
+                    .cpu()
+                    .tolist()
+                ),
                 "controlled_dof": CONTROLLED_DOF,
                 "task_dof": TASK_DOF,
                 "phases_owned": ["PREGRASP", "CLOSE", "CHECK_LIFT", "ALIGN"],
@@ -1106,6 +1442,10 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 "workspace_positive_gravity_bias_reserved": (
                     config.workspace_torso_1_upper_rad is not None
                 ),
+                "all_joint_gravity_bias_reserved": True,
+                "gravity_reserved_raw_limit_semantics": (
+                    "physical_intersection_physical_minus_position_bias"
+                ),
                 "nullspace_gain": config.nullspace_gain,
                 "nullspace_projector": "svd_moore_penrose_task_nullspace",
                 "joint_limit_margin_rad": config.joint_limit_margin_rad,
@@ -1117,7 +1457,29 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 ),
                 "align_target_saturation_active_set": True,
                 "common_scale_semantics": (
-                    "boundary_hold_deltas_fixed_free_joint_direction_shared_scale"
+                    "boundary_hold_deltas_fixed_free_joint_direction_shared_scale_"
+                    "held_motion_excluded_from_task_prediction"
+                ),
+                "target_saturated_hold_task_assumption": "zero_measured_motion",
+                "near_alignment_nullspace_disabled": True,
+                "near_alignment_linear_error_m": ALIGN_SETTLE_LINEAR_ERROR_M,
+                "near_alignment_angular_error_rad": (
+                    ALIGN_SETTLE_ANGULAR_ERROR_RAD
+                ),
+                "near_alignment_persistent_raw_reference": True,
+                "alignment_integral_gain": ALIGNMENT_INTEGRAL_GAIN,
+                "alignment_integral_source": (
+                    "scaled_free_dls_primary_with_settle_nullspace_suppressed"
+                ),
+                "alignment_integral_anti_windup": (
+                    "current_effort_headroom_intersect_gravity_reserved_raw_limits_"
+                    "and_existing_max_joint_step"
+                ),
+                "alignment_integral_fixed_axis_semantics": (
+                    "fixed_and_target_saturated_axes_rebased_without_integration"
+                ),
+                "alignment_integral_reset_semantics": (
+                    "gate_exit_phase_retry_reset_terminal"
                 ),
                 "desired_translation_source": (
                     "frozen_world_target_minus_robot_body_pos_w_after_rj45_orientation_gate"
@@ -1139,24 +1501,30 @@ def make_height_controller_env_type(base_cls: type) -> type:
 
 
 __all__ = [
+    "ALIGNMENT_INTEGRAL_GAIN",
+    "ALIGN_SETTLE_ANGULAR_ERROR_RAD",
+    "ALIGN_SETTLE_LINEAR_ERROR_M",
     "ARM_DOF",
     "CLEARANCE_POSTURE_TOLERANCE_RAD",
     "CONTROLLED_DOF",
     "TASK_DOF",
     "TORSO_1_CONTROLLED_INDEX",
     "CoupledControllerConfig",
+    "alignment_settle_mask",
     "bounded_joint_targets",
+    "bounded_persistent_joint_reference",
     "bounded_posture_targets",
     "clearance_posture_mask",
-    "coupled_control_mask",
+    "controlled_joint_ids",
+    "controller_config",
     "controller_motion_snapshot",
     "controller_state_snapshot",
-    "controller_config",
-    "controlled_joint_ids",
+    "coupled_control_mask",
     "coupled_dls_step",
     "initial_clearance_joint_positions",
     "make_height_controller_env_type",
     "stack_bimanual_jacobian",
+    "suppress_settle_nullspace",
     "vertical_lift_mask",
     "vertical_only_twist",
     "workspace_applied_joint_targets",
