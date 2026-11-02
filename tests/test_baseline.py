@@ -318,8 +318,82 @@ def test_presentation_close_camera_tracks_assembly_height_without_changing_wide(
     wide = baseline.presentation_camera_pose("wide", (0.4, 0.0, 1.1))
     close = baseline.presentation_camera_pose("close", (0.4, 0.0, 1.1))
     assert wide == baseline.PRESENTATION_CAMERAS["wide"]
-    assert close["eye_world_m"] == pytest.approx((1.55, 0.06, 1.42))
-    assert close["lookat_world_m"] == pytest.approx((0.40, 0.00, 1.10))
+    assert wide["focal_length_mm"] == pytest.approx(30.0)
+    assert close["eye_world_m"] == pytest.approx((1.65, -0.02, 1.18))
+    assert close["lookat_world_m"] == pytest.approx((0.40, -0.022, 1.10))
+    assert close["focal_length_mm"] == pytest.approx(32.0)
+
+
+def test_runtime_camera_applies_each_view_focal_length():
+    from pxr import Gf
+
+    class RecordedAttribute:
+        def __init__(self):
+            self.values = []
+
+        def Set(self, value):
+            self.values.append(value)
+
+    recorder = baseline.RuntimeVideoRecorder.__new__(baseline.RuntimeVideoRecorder)
+    recorder.presentation = True
+    recorder.assembly_goal_world_m = (0.4, 0.0, 0.9)
+    recorder._Gf = Gf
+    recorder._camera_transform = RecordedAttribute()
+    recorder._camera_focal_length = RecordedAttribute()
+
+    recorder._set_camera("wide")
+    recorder._set_camera("close")
+
+    assert recorder._camera_focal_length.values == pytest.approx([30.0, 32.0])
+    assert recorder.camera_name == "close"
+    assert len(recorder._camera_transform.values) == 2
+
+    recorder.presentation = False
+    recorder._set_camera("diagnostic")
+    assert recorder._camera_focal_length.values[-1] == pytest.approx(30.0)
+
+
+def test_presentation_timeline_records_actual_close_focal_length(
+    tmp_path: Path, monkeypatch
+):
+    class FakeImage:
+        @staticmethod
+        def fromarray(_array):
+            return SimpleNamespace(save=lambda path: path.write_bytes(b"fake-png"))
+
+    monkeypatch.setitem(sys.modules, "PIL", SimpleNamespace(Image=FakeImage))
+    recorder = baseline.RuntimeVideoRecorder.__new__(baseline.RuntimeVideoRecorder)
+    recorder.presentation = True
+    recorder.assembly_goal_world_m = (0.4, 0.0, 0.9)
+    recorder.camera_selector = None
+    recorder.camera_name = "close"
+    recorder.frames_dir = tmp_path / "frames"
+    recorder.frames_dir.mkdir()
+    recorder.timeline_path = tmp_path / "timeline.jsonl"
+    recorder.timeline = recorder.timeline_path.open("x", encoding="utf-8")
+    recorder.frame_records = []
+    recorder.resolution = (2, 2)
+    recorder.env = SimpleNamespace(sim=SimpleNamespace(render=lambda: None))
+    recorder.annotator = SimpleNamespace(
+        get_data=lambda: np.asarray(
+            [[[0, 0, 0], [255, 0, 0]], [[0, 255, 0], [0, 0, 255]]],
+            dtype=np.uint8,
+        )
+    )
+    snapshot = {
+        "phase": np.asarray([3]),
+        "phase_name_by_code": {3: "align"},
+        "timestamp_s": np.asarray([1.25]),
+    }
+
+    recorder.capture(11, snapshot)
+    recorder.timeline.close()
+
+    record = json.loads(recorder.timeline_path.read_text())
+    assert record["camera_name"] == "close"
+    assert record["focal_length_mm"] == pytest.approx(32.0)
+    assert record["camera_eye_world_m"] == pytest.approx([1.65, -0.02, 0.98])
+    assert recorder.frame_records[0] == record
 
 
 def test_ground_visual_edit_guard_rejects_any_protected_change():

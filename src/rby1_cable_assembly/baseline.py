@@ -32,15 +32,18 @@ PLUG_LOCAL_CABLE_ANCHOR_M = (0.0, -0.01637, 0.0005)
 VIDEO_CAMERA = {
     "eye_world_m": (2.35, -2.1, 1.75),
     "lookat_world_m": (0.35, 0.0, 0.86),
+    "focal_length_mm": 30.0,
 }
 PRESENTATION_CAMERAS = {
     "wide": {
         "eye_world_m": (2.60, 0.10, 1.58),
         "lookat_world_m": (0.35, 0.00, 0.82),
+        "focal_length_mm": 30.0,
     },
     "close": {
-        "eye_world_m": (1.55, 0.06, 1.22),
-        "lookat_world_m": (0.40, 0.00, 0.90),
+        "eye_world_m": (1.65, -0.02, 0.98),
+        "lookat_world_m": (0.40, -0.022, 0.90),
+        "focal_length_mm": 32.0,
         "reference_assembly_z_m": 0.90,
     },
 }
@@ -373,7 +376,7 @@ def validate_runtime_video(
 
 def presentation_camera_pose(
     camera_name: str, assembly_goal_world_m: Sequence[float]
-) -> dict[str, tuple[float, float, float]]:
+) -> dict[str, Any]:
     """Return one immutable presentation pose, shifted with assembly height."""
 
     goal = np.asarray(assembly_goal_world_m, dtype=np.float64)
@@ -391,6 +394,7 @@ def presentation_camera_pose(
     return {
         "eye_world_m": tuple(float(value) for value in eye),
         "lookat_world_m": tuple(float(value) for value in lookat),
+        "focal_length_mm": float(source["focal_length_mm"]),
     }
 
 
@@ -715,7 +719,7 @@ class RuntimeVideoRecorder:
         )
         camera_path = "/World/BaselineRuntimeCamera"
         camera = UsdGeom.Camera.Define(stage, camera_path)
-        camera.CreateFocalLengthAttr(30.0)
+        self._camera_focal_length = camera.CreateFocalLengthAttr()
         camera.CreateHorizontalApertureAttr(36.0)
         self._camera_transform = camera.AddTransformOp()
         self._Gf = Gf
@@ -724,11 +728,12 @@ class RuntimeVideoRecorder:
         self.annotator = rep.AnnotatorRegistry.get_annotator("rgb", device="cpu")
         self.annotator.attach([self.render_product])
 
-    def _camera_pose(self, camera_name: str) -> dict[str, tuple[float, float, float]]:
+    def _camera_pose(self, camera_name: str) -> dict[str, Any]:
         if camera_name == "diagnostic":
             return {
                 "eye_world_m": tuple(VIDEO_CAMERA["eye_world_m"]),
                 "lookat_world_m": tuple(VIDEO_CAMERA["lookat_world_m"]),
+                "focal_length_mm": float(VIDEO_CAMERA["focal_length_mm"]),
             }
         return presentation_camera_pose(camera_name, self.assembly_goal_world_m)
 
@@ -740,6 +745,7 @@ class RuntimeVideoRecorder:
             eye, lookat, self._Gf.Vec3d(0, 0, 1)
         ).GetInverse()
         self._camera_transform.Set(matrix)
+        self._camera_focal_length.Set(float(pose["focal_length_mm"]))
         self.camera_name = camera_name
 
     def capture(self, control_step: int, snapshot: dict[str, Any] | None) -> None:
@@ -775,7 +781,8 @@ class RuntimeVideoRecorder:
         camera_pose = self._camera_pose(self.camera_name)
         record = {"frame_index": index, "control_step": control_step, "timestamp_s": timestamp,
                   "phase_code": phase_code, "phase_name": phase_name, "path": str(path),
-                  "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                  "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                  "focal_length_mm": float(camera_pose["focal_length_mm"])}
         if self.presentation:
             record.update({
                 "camera_name": self.camera_name,
