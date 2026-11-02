@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -134,3 +137,123 @@ def test_link_reset_writes_both_states_with_required_indices():
         ("transforms", transforms, indices),
         ("velocities", velocities, indices),
     ]
+
+
+def test_controller_sample_preserves_raw_phase_contact_and_reason_evidence():
+    snapshot = {
+        "terminal_mask": np.asarray([False]),
+        "timestamp_s": np.asarray([49.7]),
+        "phase": np.asarray([3]),
+        "phase_name_by_code": {0: "pregrasp", 3: "align"},
+        "object_order": ("socket", "plug"),
+        "object_poses_world_wxyz": np.zeros((1, 2, 7)),
+        "ee_poses_world_wxyz": np.ones((1, 2, 7)),
+        "revolute_joint_names": ("torso_0", "left_arm_0"),
+        "revolute_joint_positions_rad": np.asarray([[0.1, 0.2]]),
+        "grip_live": np.asarray([[True, False]]),
+        "finger_contact_force_n": np.asarray([[1.1, 1.2, 0.0, 0.0]]),
+        "finger_non_target_force_w": np.zeros((1, 4, 3)),
+        "forbidden_robot_body_names": ("link_torso_0",),
+        "forbidden_robot_forces_w": np.asarray([[[4.485, 0.0, 0.0]]]),
+        "forbidden_palm_forces_w": np.zeros((1, 2, 3)),
+        "forbidden_contact_load_n": np.asarray([4.485]),
+        "forbidden_contact_load_source": "filtered_pairs_sum_abs_normal_forces",
+        "termination_reason_code": np.asarray([6]),
+        "termination_reason_by_code": {0: "none", 6: "forbidden_contact"},
+    }
+    result = baseline.controller_sample_from_snapshot(
+        snapshot, 1490,
+        {"forbidden_contact_force_n": 1.0, "hard_contact_force_n": 25.0},
+    )
+    assert result["phase_code"] == 3
+    assert result["phase_name"] == "align"
+    assert result["termination_reason"] == "forbidden_contact"
+    assert result["thresholds_n"] == {
+        "forbidden_contact_force_n": 1.0,
+        "hard_contact_force_n": 25.0,
+    }
+    assert result["snapshot"]["forbidden_robot_body_names"] == ("link_torso_0",)
+    assert result["snapshot"]["forbidden_palm_forces_w"].shape == (1, 2, 3)
+    assert result["snapshot"]["finger_non_target_force_w"].shape == (1, 4, 3)
+    json.dumps(baseline._json_value(result), allow_nan=False)
+
+
+def test_jsonl_record_is_normalized_and_flushed():
+    class FlushTrackingStream(io.StringIO):
+        flush_count = 0
+
+        def flush(self):
+            self.flush_count += 1
+            super().flush()
+
+    stream = FlushTrackingStream()
+    baseline._write_jsonl_record(stream, {"value": np.asarray([2.5])})
+    assert stream.flush_count == 1
+    assert json.loads(stream.getvalue()) == {"value": 2.5}
+
+
+def test_video_and_no_cable_cli_contract(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(sys, "argv", [
+        "baseline", "--source-root", str(tmp_path), "--output-dir", str(tmp_path / "out"),
+        "--cable-mode", "none", "--record-video", "--render-every", "7",
+        "--video-resolution", "640x360", "--video-fps", "24",
+    ])
+    args = baseline._arguments()
+    assert args.cable_mode == "none"
+    assert args.record_video
+    assert args.render_every == 7
+    assert baseline.VIDEO_RESOLUTIONS[args.video_resolution] == (640, 360)
+    assert args.video_fps == 24
+
+
+def test_timed_video_manifest_uses_simulator_time_not_capture_count(tmp_path: Path):
+    frames = []
+    for index, timestamp in enumerate((0.0, 0.5, 2.0)):
+        frame = tmp_path / f"frame-{index}.png"
+        frame.touch()
+        frames.append({"path": str(frame), "timestamp_s": timestamp})
+    manifest = tmp_path / "frames.ffconcat"
+    duration = baseline.write_timed_ffconcat(manifest, frames, fps=10)
+    text = manifest.read_text()
+    assert duration == pytest.approx(2.1)
+    assert "duration 0.500000000" in text
+    assert "duration 1.500000000" in text
+    assert "duration 0.100000000" in text
+    assert text.count("file ") == 4
+
+
+def test_video_phase_change_detection_uses_last_actual_frame():
+    recorder = baseline.RuntimeVideoRecorder.__new__(baseline.RuntimeVideoRecorder)
+    recorder.frame_records = [{"phase_code": 0}]
+    assert not recorder.phase_changed({"phase": np.asarray([0])})
+    assert recorder.phase_changed({"phase": np.asarray([1])})
+
+
+def test_ffmpeg_resolution_falls_back_to_imageio_bundled(monkeypatch, tmp_path: Path):
+    executable = tmp_path / "bundled-ffmpeg"
+    executable.touch()
+    monkeypatch.setattr(baseline.shutil, "which", lambda _: None)
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", SimpleNamespace(
+        get_ffmpeg_exe=lambda: str(executable),
+    ))
+    assert baseline.resolve_ffmpeg_executable() == (
+        str(executable), "imageio_ffmpeg_bundled_executable",
+    )
+
+
+def test_video_validation_falls_back_to_imageio_metadata_and_decodes(monkeypatch, tmp_path: Path):
+    calls = []
+
+    def read_frames(path, **kwargs):
+        calls.append((path, kwargs))
+        yield {"source_size": (2, 1), "duration": 2.1, "fps": 10.0, "codec": "h264"}
+        yield b"\x00" * 6
+
+    monkeypatch.setattr(baseline.shutil, "which", lambda _: None)
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", SimpleNamespace(read_frames=read_frames))
+    result = baseline.validate_runtime_video(tmp_path / "video.mp4", (2, 1), 2.1, 10)
+    assert result["validation_tool"] == "imageio_ffmpeg.read_frames"
+    assert result["decoded_first_frame"]
+    assert result["decoded_near_end_frame"]
+    assert calls[0][1]["input_params"] == []
+    assert calls[1][1]["input_params"][0] == "-ss"

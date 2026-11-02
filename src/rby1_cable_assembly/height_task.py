@@ -1,0 +1,129 @@
+"""Allowlisted in-memory height cases layered over a verified frozen task."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from dataclasses import asdict, dataclass
+import math
+from pathlib import Path
+from typing import Any
+
+from .height_controller import LEGACY_PREGRASP_KEYS
+from .layouts import generate_manifest, load_config
+
+
+@dataclass(frozen=True)
+class HeightCase:
+    case_id: str
+    split: str
+    plug_support_top_world_m: tuple[float, float, float]
+    adapter_support_top_world_m: tuple[float, float, float]
+    assembly_frame_origin_world_m: tuple[float, float, float]
+    pregrasp_clearance_m: float
+
+
+def select_height_case(config_path: str | Path, *, case_id: str | None = None,
+                       split: str = "train", index: int | None = None) -> HeightCase:
+    if split not in {"train", "dev", "eval"}:
+        raise ValueError("unknown height split")
+    records = generate_manifest(load_config(config_path))["splits"][split]
+    if case_id is not None:
+        matches = [case for case in records if case["case_id"] == case_id]
+        if len(matches) != 1:
+            raise ValueError("case is not in the selected split")
+        record = matches[0]
+    else:
+        index = 0 if index is None else index
+        if type(index) is not int or not 0 <= index < len(records):
+            raise ValueError("height case index is outside the selected split")
+        record = records[index]
+    layout = record["layout"]
+    return HeightCase(record["case_id"], split,
+                      tuple(layout["plug_support_top_world_m"]),
+                      tuple(layout["adapter_support_top_world_m"]),
+                      tuple(layout["assembly_frame_origin_world_m"]),
+                      float(layout["pregrasp_clearance_m"]))
+
+
+def derive_case_overrides(case: HeightCase, frozen_task: dict[str, Any]) -> dict[str, Any]:
+    if frozen_task.get("task_id") != "rj45-v1":
+        raise ValueError("height overlays require the verified RJ45 task")
+    plug_half_height = float(frozen_task["plug"]["shaft_height_m"]) / 2
+    socket_half_height = float(frozen_task["socket"]["outer_height_m"]) / 2
+    if not all(math.isfinite(x) and x > 0 for x in (plug_half_height, socket_half_height)):
+        raise ValueError("source collider dimensions are invalid")
+    controller = frozen_task["controller"]
+    initial_arm = controller["initial_clearance_joint_positions_rad"]
+    if len(initial_arm) != 7:
+        raise ValueError("source initial clearance must contain seven arm joints")
+    preferred = [*controller["torso_work_joint_positions_rad"], *initial_arm, *initial_arm]
+    if len(preferred) != 20:
+        raise ValueError("source preferred torso/arm posture must have 20 joints")
+    return {
+        "case": asdict(case),
+        "nominal_plug_initial_position_m": list(frozen_task["plug"]["initial_position_m"]),
+        "plug_initial_position_m": [*case.plug_support_top_world_m[:2], case.plug_support_top_world_m[2] + plug_half_height],
+        "socket_initial_position_m": [*case.adapter_support_top_world_m[:2], case.adapter_support_top_world_m[2] + socket_half_height],
+        "assembly_socket_goal_m": list(case.assembly_frame_origin_world_m),
+        "cable_reference_plane_z_m": case.plug_support_top_world_m[2],
+        "pregrasp_clearance_m": case.pregrasp_clearance_m,
+        "removed_controller_keys": sorted(LEGACY_PREGRASP_KEYS.intersection(controller)),
+        "height_coupled_ik": {
+            "damping": float(controller.get("dls_damping", 0.1)),
+            "max_joint_delta_rad": float(controller.get("max_joint_delta_rad", 0.005)),
+            "nullspace_gain": 0.05,
+            "joint_limit_margin_rad": 1.0e-4,
+            "preferred_joint_positions_rad": preferred,
+        },
+        "dimension_source": "verified generated collider geometry and frozen task dimensions",
+        "assembly_height_semantics": "adapter root goal; center support top is root Z minus adapter half height",
+        "cable_plane_semantics": "initial slack layout reference at plug support top; not the global bench top",
+    }
+
+
+def _leaves(value: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+    result = {}
+    for key, item in value.items():
+        path = f"{prefix}.{key}" if prefix else key
+        if isinstance(item, dict):
+            result.update(_leaves(item, path))
+        else:
+            result[path] = item
+    return result
+
+
+def validate_allowlisted_diff(before: dict[str, Any], after: dict[str, Any]) -> None:
+    old, new = _leaves(before), _leaves(after)
+    exact = {"plug.initial_position_m", "socket.initial_position_m",
+             "controller.assembly_socket_goal_m", "controller.pregrasp_above_height_m",
+             "table.top_height_m", *(f"controller.{key}" for key in LEGACY_PREGRASP_KEYS)}
+    prefixes = ("controller.height_coupled_ik.", "height_runtime_overlay.")
+    absent = object()
+    for path in old.keys() | new.keys():
+        if old.get(path, absent) != new.get(path, absent) and path not in exact and not path.startswith(prefixes):
+            raise ValueError("height override changed a protected task field: " + path)
+
+
+def apply_case_overrides(cfg: Any, validated_task: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
+    if getattr(cfg, "rj45_task", None) is not validated_task:
+        raise ValueError("configure and verify the unchanged frozen task before height overrides")
+    before, updated = deepcopy(validated_task), deepcopy(validated_task)
+    updated["plug"]["initial_position_m"] = list(overrides["plug_initial_position_m"])
+    updated["socket"]["initial_position_m"] = list(overrides["socket_initial_position_m"])
+    updated["table"]["top_height_m"] = overrides["cable_reference_plane_z_m"]
+    updated["controller"]["assembly_socket_goal_m"] = list(overrides["assembly_socket_goal_m"])
+    updated["controller"]["pregrasp_above_height_m"] = overrides["pregrasp_clearance_m"]
+    for key in overrides["removed_controller_keys"]:
+        if key not in LEGACY_PREGRASP_KEYS:
+            raise ValueError("unsupported legacy controller removal")
+        updated["controller"].pop(key, None)
+    updated["controller"]["height_coupled_ik"] = deepcopy(overrides["height_coupled_ik"])
+    updated["height_runtime_overlay"] = deepcopy(overrides)
+    validate_allowlisted_diff(before, updated)
+    validated_task.clear()
+    validated_task.update(updated)
+    cfg.plug.init_state.pos = tuple(overrides["plug_initial_position_m"])
+    cfg.socket.init_state.pos = tuple(overrides["socket_initial_position_m"])
+    cfg.assembly_socket_goal_m = tuple(overrides["assembly_socket_goal_m"])
+    cfg.pregrasp_above_height_m = float(overrides["pregrasp_clearance_m"])
+    return validated_task

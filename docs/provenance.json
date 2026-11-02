@@ -37,7 +37,7 @@
     "environment": "isolated Python 3.11 virtual environment installed from pyproject optional test dependencies",
     "pytest": {
       "command": ".venv/bin/python -m pytest -q",
-      "passed": 57,
+      "passed": 93,
       "skipped": 0
     },
     "syntax": {
@@ -57,19 +57,27 @@
     "installed_entry_point": "rby1-cable-plan executed successfully",
     "isaac_smoke_help": "executed without importing Isaac runtime",
     "isaac_force_smoke_executed": true,
-    "full_robot_task_executed": false,
+    "nominal_full_robot_task_executed": true,
+    "height_varying_full_robot_task_executed": false,
     "ppo_training_executed": false,
     "tested_files_sha256": {
       "src/rby1_cable_assembly/__init__.py": "2b9fc67ffa7f319c6311a987a38590f0c1b25734709a0621457d3123296f4ae9",
       "src/rby1_cable_assembly/__main__.py": "891d4c11f17a7705c73179e3b7feee7f65618104a66c376372ee49670a1dfae1",
       "src/rby1_cable_assembly/assets.py": "68cb458669e545f33135231ae5076ac59f08c5e8ed80bffda9056906c019e062",
-      "src/rby1_cable_assembly/baseline.py": "20609249ba8e4be59c671ec5ee11c5a99e89fc08f71c98793c90d01cd9054ba5",
+      "src/rby1_cable_assembly/baseline.py": "7906129a809ddf4b0beca85e75306d6fed6271c67c0a34af9d0c966feba571f8",
+      "src/rby1_cable_assembly/height_baseline.py": "55bc8768e45e24e13deb330b571ba8fae8e2d9e4a283759a052667aafab73235",
+      "src/rby1_cable_assembly/height_controller.py": "9b58267aa6246742c31a2862ce4e66f7a2a67b44b910d7359ac55b92442de81a",
+      "src/rby1_cable_assembly/height_scene.py": "ff9e251ed78daead04021b114a29c9a1270a41562c300a5c95d54ffe07bbb26f",
+      "src/rby1_cable_assembly/height_task.py": "438869b6eed46b1f249c7775a65715a0c3335b4d795f3a8341f2008db60215b1",
       "src/rby1_cable_assembly/layouts.py": "9575b4c5e2ccfdba1d8f997fbb8e1f47e08901f8b04efb8de79bd79008f754f0",
       "src/rby1_cable_assembly/physical_cable.py": "2073e464dd835c4a160761819cb51fcc6fc16e5714738a7ec1eb2db7f2e47e17",
       "src/rby1_cable_assembly/preview.py": "1d934b5f8583d68871917678cc8b198d9a713bf71413c459977fa5baab3b036a",
       "src/rby1_cable_assembly/scene.py": "3ac1b04bf96a3b9c7cc1ada3a9433a158c377d33db9d2b09c09d752e3c4c66e9",
       "src/rby1_cable_assembly/smoke.py": "c878051d738d97e2687f81ed039959c20ac41038dc0de505811831752ec6c24a",
-      "tests/test_baseline.py": "8add4c5cf69d12be9b64a5a7cf307a6eb7b75bf6f5596ef01f407ff678fe6dfd",
+      "tests/test_baseline.py": "5a4b56beaf5976feb10f6a3fd621a2a5d944d8b5aabbe35a4810fe58cc280fde",
+      "tests/test_height_baseline.py": "707b39f539dde5ab54077f6119d10caff1ec5b4cb3674da809eb3c5f69a9c603",
+      "tests/test_height_controller.py": "4e5f0f0db7e39575f9e970f9a74b434a812236be6c7192aecada4fa61aa43af2",
+      "tests/test_height_task_scene.py": "7d0f1667b2db2709faaba2e06244abe0bae8af9ce73697ac4b6680f20b8a4cbf",
       "tests/test_layouts.py": "2fc5916e12b82ac906777689b73e608572ec071bfc016c037aa57e9645e45ee1",
       "tests/test_physical_cable.py": "6b3b54f8a7a4f7712309c7be3f7f598c2fc0731cb8ac74db6a0e65bd280ec346",
       "tests/test_scene.py": "a3f38f9ab3eb8c7d225f6f534f1027930809230232376113b73c85034602c5e5",
@@ -204,23 +212,83 @@
       "supervisor_intervention_required": false,
       "process_teardown": "official immediate-exit mode after PNGs and report completed; full graceful cleanup is bypassed"
     },
-    "height_varying_task_executed": false,
-    "nominal_baseline": {
-      "run_id": "simready-preview-20261102g",
-      "report_sha256": "4528f038ad968a53dcc722dfcc2a2ebbd76d63dc1ceff8717cf9870ea60659a3",
-      "runtime_validated": true,
-      "actual_control_steps": 1490,
-      "terminal_observed": true,
-      "nominal_controller_task_success": false,
-      "terminal_evaluation_valid": true,
-      "termination_reason": "forbidden_contact",
-      "external_forbidden_contact_load_peak_n": 4.485421657562256,
-      "sampled_max_joint_anchor_gap_m": 4.995673399631833e-06,
-      "source_immutable": true,
-      "height_variation_executed": false,
+    "height_varying_full_task_executed": false,
+    "paired_nominal_baseline": {
+      "run_id": "cable-motion-20261102b",
+      "pair_summary_path": ".omx/evidence/cable-motion-20261102b/paired-results/final.json",
+      "pair_summary_sha256": "19c8b85f0c2cbb5861ea2a4cbeae3bde1286672c5c4b68dbcc1f8f7eb057cf60",
+      "same_initial_object_poses": true,
+      "same_seed": 20261026,
+      "same_controller": "frozen_scripted_reference_controller_with_zero_residual_action",
+      "physical": {
+        "report_path": ".omx/evidence/cable-motion-20261102b/physical-results/physical/report.json",
+        "report_sha256": "01d52339ed4ea120fe95138eba03cf6242900ca270db8b590106dbfb5258dd13",
+        "trace_sha256": "68a685ff916e2ca4e9b187496daa98661ff8afb5ae8b428fcd3a385ecbf43cb4",
+        "actual_control_steps": 1490,
+        "terminal_evaluation_valid": true,
+        "nominal_controller_task_success": false,
+        "termination_reason": "forbidden_contact",
+        "right_finger_r2_non_target_force_world_n": [
+          -4.485418796539307,
+          -0.0006750017055310309,
+          -0.002620099112391472
+        ],
+        "external_forbidden_contact_load_peak_n": 4.485421657562256,
+        "plug_left_pickup_nest": true
+      },
+      "without_cable": {
+        "report_path": ".omx/evidence/cable-motion-20261102b/paired-results/without-cable/report.json",
+        "report_sha256": "9dc8b330618ca8a32d4e97a3fcc4ad9d45a8c60b753f63a63d4b9e3167b9da29",
+        "trace_sha256": "0a5d0277d725a24824608188b72442136a53ae43fa3050b0495ff1b2d21b4b74",
+        "actual_control_steps": 1347,
+        "terminal_evaluation_valid": true,
+        "nominal_controller_task_success": true,
+        "termination_reason": "independent_success",
+        "actual_depth_m": 0.012329820543527603
+      },
+      "scope_limit": "one paired condition; not a success rate or a general cable-effect estimate",
       "full_height_varying_task_success": null,
-      "process_exit_code": 0,
-      "caveat": "one nominal train-seed attempt; no cableless paired control and no claim of cable-caused failure"
+      "new_training": false
+    },
+    "height_control_probe": {
+      "run_id": "height-case-20261102b",
+      "scope": "initial_height_control_probe_not_full_task",
+      "case_id": "height-ead66448086f5320",
+      "report_path": ".omx/evidence/height-case-20261102b/results/height/report.json",
+      "report_sha256": "f69c547e8e423e674ee8835a7dd9fa30a217fee4fca3ac2229910b98c000a953",
+      "summary_path": ".omx/evidence/height-case-20261102b/results/final.json",
+      "summary_sha256": "c5dfe28f8d81309b64daf3eb4655c6a905b8e047af7ce725004b7ad9f8925ae8",
+      "layout_config_sha256": "1c1d5d92f8afb5ca10e1402ac8aa036945dcd7e822e7e8b045e9089ee17aa951",
+      "actual_control_steps": 240,
+      "terminal_observed": false,
+      "height_case_task_success": false,
+      "full_task_success": null,
+      "runtime_paths_exercised": [
+        "20_dof_coupled_height_controller",
+        "height_scene",
+        "physical_cable",
+        "controller_telemetry"
+      ],
+      "observed_failures": [
+        "plug_left_pickup_nest",
+        "pregrasp_phase_not_exited_within_240_steps"
+      ],
+      "guide_and_clearance_fix_gpu_validation": "initial_clearance_measured_true_but_controller_error_in_followup_c; revised_scene_and_controller_pending_d",
+      "new_training": false
+    },
+    "height_control_error_probe": {
+      "run_id": "height-case-20261102c",
+      "failure_path": ".omx/evidence/height-case-20261102c/results/height/failure.json",
+      "failure_sha256": "2359924fb6d922d9aea375fc8ece45471308a8be10d54b41f9da9fd1ac267543",
+      "runtime_error": "current posture or joint-limit ordering is invalid",
+      "scope": "partial_trace_not_valid_task_outcome",
+      "full_task_success": null,
+      "observed": {
+        "initial_clearance_latch_true_by_control_step": 205,
+        "plug_left_pickup_nest_before_grasp": true,
+        "common_scale_zero_by_control_step": 265
+      },
+      "new_training": false
     }
   },
   "asset_copies": [],

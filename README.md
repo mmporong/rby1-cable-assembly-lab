@@ -2,11 +2,13 @@
 
 높이가 다른 공급 위치에서 케이블이 붙은 플러그와 어댑터를 양손으로 회수하고, 상체 자세를 조정해 한곳으로 모아 연결하는 Isaac Sim 실험 프로젝트다.
 
-현재 **물리 케이블의 Isaac 힘 전달 A/B 검사와 공식 에셋을 사용한 RTX 장면 미리보기**를 검증했다. 케이블을 붙인 명목 기준 제어도 한 회 실행했으며, 금지 접촉으로 실패했다. 높이 변화와 상체 운반을 포함한 전체 태스크 제어와 성공률 검증은 남아 있다.
+물리 케이블의 Isaac 힘 전달 A/B 검사, 공식 에셋을 사용한 RTX 장면 미리보기, 명목 높이에서 케이블 유무를 맞춘 paired 실행까지 마쳤다. 같은 초기 물체 자세와 seed에서 케이블 없는 실행은 삽입에 성공했고, 물리 케이블 실행은 플러그가 받침에서 떨어진 뒤 금지 접촉으로 끝났다. 이 결과는 한 paired 조건의 관찰이며 성공률이나 케이블의 일반 효과를 뜻하지 않는다. 높이 변화 전체 태스크 검증은 남아 있다.
 
 ## 작업 구성
 
 `공급 위치 높이 설정 → 오른손 플러그 회수 → 왼손 어댑터 회수 → 상체·양팔 운반 → 왼손 어댑터 유지 → 오른손 정렬·삽입`
+
+위 순서는 원래 설계한 순차 회수 계획이다. 현재 높이 제어기의 첫 구현은 두 손이 같은 PREGRASP 흐름에서 동시에 접근하고 집는 방식이며, 오른손 플러그를 먼저 든 뒤 왼손 어댑터를 회수하는 순차 동작은 아직 구현하지 않았다.
 
 - 높이는 episode 시작 시 정하고, 작업 중 받침은 움직이지 않는다.
 - 두 부품은 각각 동적 물체이며, 케이블 반대 끝은 고정하지 않는다.
@@ -15,7 +17,7 @@
 
 ## 제어와 선택적 강화학습
 
-**회수·운반·상체 높이 조정·정렬·삽입은 기준 제어**로 완성한다. 높이별 접근에는 역기구학·경로 계획을, 접촉에는 힘 제한과 유연한 제어를 검토한다. 왼손 어댑터 안정화도 기준 제어가 담당한다.
+높이별 PREGRASP부터 ALIGN까지는 몸통 6축과 양팔 14축을 함께 푸는 결합 DLS 제어기를 사용한다. INSERT는 기존 RJ45 기준 제어 경로와 몸통 hold를 유지한다. 실제 height CLI에서 제어와 telemetry 경로가 실행됐지만, 물체 회수·운반·삽입을 끝낸 결과는 아직 없다.
 
 강화학습은 기준 제어가 반복적으로 실패하는 구간과 개선 목표가 확인될 때 선택하는 후속 실험이다. 필요하면 정렬·삽입의 작은 잔차 보정을 학습하고 같은 높이·seed에서 기준 제어와 비교한다. 기존 `rby1-assembly-lab`의 PPO 3/8·무보정 2/8은 이 저장소의 결과로 사용하지 않는다.
 
@@ -27,7 +29,8 @@
 | `physical_cable` | 명시적인 plug 경로와 anchor를 받아 USD 세션 레이어에 물리 링크·관절 작성 |
 | `python -m rby1_cable_assembly.smoke` | Isaac 런타임에서 두 계 중 한 케이블 꼬리에만 힘을 가하는 A/B 결합 검사 |
 | `python -m rby1_cable_assembly.preview` | 공식 RB-Y1·NVIDIA 작업대·CAD 부품·물리 케이블을 합성하고 두 시점의 RTX PNG 저장 |
-| `python -m rby1_cable_assembly.baseline` | 기존 명목 높이의 기준 제어에 물리 케이블을 결합해 단일 train seed로 실행 |
+| `python -m rby1_cable_assembly.baseline` | 기존 명목 높이에서 물리 케이블 유무를 선택해 단일 train seed로 실행 |
+| `python -m rby1_cable_assembly.height_baseline` | 선택한 높이 case에 20자유도 결합 제어, 높이별 받침, 물리 케이블과 telemetry를 조합해 실행 |
 | `pytest` | 설정·기하·USD 스키마·분할·CLI·deadline 계약 검사 |
 
 높이 manifest는 **실행 후보 목록**이다. 생성 성공은 IK·충돌·파지·조립 성공을 뜻하지 않는다. A/B smoke도 케이블의 힘 전달 검사이며 로봇 조립 시험이 아니다.
@@ -94,11 +97,23 @@ python -m rby1_cable_assembly.baseline \
   --output-dir artifacts/nominal-baseline
 ```
 
-이 도구는 기존 `rj45-v1`의 기준 제어에 잔차 입력 0을 주고, 플러그에 물리 케이블을 연결한다. 명목 높이와 원래 train seed의 XY ±80µm reset 교란을 사용한다. 학습이나 체크포인트 로딩은 수행하지 않는다. 케이블 링크 복원은 episode reset에서만 수행하고, 종료 측정은 자동 reset 전에 보존한다.
+이 도구는 기존 `rj45-v1`의 기준 제어에 잔차 입력 0을 준다. 기본값은 물리 케이블이며 `--cable-mode none`으로 케이블 없는 대응 실행을 만들 수 있다. 명목 높이와 원래 train seed의 XY ±80µm reset 교란을 사용한다. 학습이나 체크포인트 로딩은 수행하지 않는다. 케이블 링크 복원은 episode reset에서만 수행하고, 종료 측정은 자동 reset 전에 보존한다.
 
-장면 미리보기의 높이 조합을 실행하는 제어기는 아직 없다. 명목 실행 보고서도 높이 변화·상체 운반 태스크의 성공으로 해석하지 않으며, 실제 terminal·독립 평가의 valid·success가 모두 참일 때만 명목 성공을 기록한다.
+검증한 paired 조건은 초기 물체 자세, seed 20261026, 잔차 입력 0이 같다. 케이블 없는 실행은 1,347 control step에서 독립 평가 valid=true, success=true로 끝났고 깊이는 0.0123298205m였다. 물리 케이블 실행은 1,490 step에서 valid=true, success=false와 금지 접촉으로 끝났다. 종료 시 오른손 두 번째 손가락의 비표적 접촉이 약 4.485N이었고, 플러그는 초기 받침에서 떨어져 있었다. 한 쌍의 결과만으로 실패 원인을 케이블 전체로 일반화하지 않는다.
 
-검증한 명목 실행은 1,490 control step 뒤 금지 접촉으로 종료됐다. 독립 평가 결과는 valid=true, success=false이며, 케이블을 제외한 대응 실험이 없으므로 실패 원인을 케이블로 단정하지 않는다. 수치와 결과 파일 SHA는 [출처 기록](docs/provenance.json)에 있다.
+## 높이 case 실행 상태
+
+```bash
+cd "$HOME/rby1-cable-assembly-lab"
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+python -m rby1_cable_assembly.height_baseline \
+  --source-root "$RBY1_FROZEN_SOURCE_ROOT" \
+  --layout-config configs/task.json \
+  --case-id height-ead66448086f5320 \
+  --output-dir artifacts/height-case
+```
+
+첫 GPU probe는 240 control step 동안 20자유도 제어와 telemetry가 동작하는지 확인했다. 플러그가 받침에서 떨어졌고 240 step 동안 PREGRASP를 벗어나지 못했으므로 전체 태스크 실행이나 성공으로 집계하지 않는다. 이후 추가한 케이블 가이드와 접근 여유 수정은 GPU에서 검증 중이다. 수치와 결과 파일 SHA는 [출처 기록](docs/provenance.json)에 있다.
 
 ## 이전 프로젝트와의 관계
 
