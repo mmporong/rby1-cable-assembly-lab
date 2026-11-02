@@ -107,18 +107,16 @@ def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
     PhysicalCableConfig(**cable)
     expected_control = {
         "pickup_transport_torso": "reference_controller",
-        "ppo_phases": ["ALIGN", "INSERT"],
-        "ppo_action": "bounded_right_tip_pose_residual",
-        "ppo_action_dimension": 6,
+        "alignment_insertion": "reference_controller",
         "left_hand": "reference_adapter_stabilization",
+        "reinforcement_learning": "optional_followup_after_baseline_validation",
         "whole_body_policy_learning": False,
     }
     control = data["controller_contract"]
     _keys(control, set(expected_control), "controller_contract")
-    if (type(control["ppo_action_dimension"]) is not int
-            or type(control["whole_body_policy_learning"]) is not bool
+    if (type(control["whole_body_policy_learning"]) is not bool
             or control != expected_control):
-        raise ValueError("controller_contract differs from the declared residual-PPO experiment")
+        raise ValueError("controller_contract differs from the baseline-first experiment")
     return data
 
 

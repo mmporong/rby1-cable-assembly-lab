@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sys
+import traceback
 
 
 def _arguments() -> argparse.Namespace:
@@ -39,7 +40,6 @@ def _reserve_output_dir(path: Path) -> None:
 def _run(args: argparse.Namespace, simulation_app) -> int:
     import torch
     import omni.usd
-    import omni.physics.tensors as tensors
     from pxr import Gf, UsdGeom, UsdPhysics
     from isaaclab.sim import SimulationCfg, SimulationContext
 
@@ -72,9 +72,9 @@ def _run(args: argparse.Namespace, simulation_app) -> int:
             )
         )
     sim.reset()
-    view = tensors.create_simulation_view("torch")
-    view.set_subspace_roots("/")
-    view.reset()
+    view = sim.physics_sim_view
+    if view is None or not view.is_valid:
+        raise RuntimeError("simulation reset did not provide a valid physics tensor view")
     plug_paths = [h.plug_path for h in handles]
     tail_paths = [handles[1].link_paths[-1]]
     plugs = view.create_rigid_body_view(plug_paths)
@@ -129,6 +129,9 @@ def main() -> int:
     simulation_app = launcher.app
     try:
         result = _run(args, simulation_app)
+    except BaseException:
+        traceback.print_exc()
+        raise
     finally:
         simulation_app.close()
     return result

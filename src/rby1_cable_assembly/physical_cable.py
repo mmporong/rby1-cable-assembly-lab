@@ -238,7 +238,6 @@ class PhysicalCableHandle:
             import omni.physics.tensors as tensors
             simulation_view = tensors.create_simulation_view(frontend)
             simulation_view.set_subspace_roots("/")
-            simulation_view.reset()
         self._simulation_view = simulation_view
         self._view = simulation_view.create_rigid_body_view(expected)
         assert_view_paths(self._view, expected)

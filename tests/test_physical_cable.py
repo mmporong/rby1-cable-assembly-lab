@@ -4,6 +4,7 @@ import argparse
 from datetime import datetime, timedelta, timezone
 import subprocess
 import sys
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
@@ -129,6 +130,35 @@ def test_handle_retains_shared_simulation_view_and_checks_order():
     assert handle.bind_simulation(simulation_view=simulation) is handle
     assert handle._simulation_view is simulation
     assert simulation.calls == [["/Plug", *links]]
+
+
+def test_handle_can_create_tensor_view_without_unsupported_reset(monkeypatch):
+    calls = []
+    class SimulationView:
+        def set_subspace_roots(self, path):
+            calls.append(("roots", path))
+
+        def create_rigid_body_view(self, paths):
+            calls.append(("bodies", paths))
+            return SimpleNamespace(prim_paths=paths)
+
+    simulation = SimulationView()
+    omni = ModuleType("omni")
+    physics = ModuleType("omni.physics")
+    tensors = ModuleType("omni.physics.tensors")
+    def create_view(frontend):
+        calls.append(("create", frontend))
+        return simulation
+    tensors.create_simulation_view = create_view
+    omni.physics = physics
+    physics.tensors = tensors
+    for module in (omni, physics, tensors):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+    links = [f"/Cable/link_{index:02d}" for index in range(24)]
+    handle = MODULE.PhysicalCableHandle(None, MODULE.PhysicalCableConfig(), "/Plug", links, [], np.zeros((25, 3)), (0, 0, 0))
+    assert handle.bind_simulation() is handle
+    assert handle._simulation_view is simulation
+    assert calls == [("create", "torch"), ("roots", "/"), ("bodies", ["/Plug", *links])]
 
 
 def test_initial_boundaries_do_not_mutate_caller_exit_direction():

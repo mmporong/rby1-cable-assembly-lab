@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "task_config": "configs/task.json",
+  "case": {"split": "train", "index": 0},
+  "render": {
+    "resolution": [1920, 1080],
+    "cameras": [
+      {"name": "wide_front", "eye_world_m": [2.35, -2.1, 1.75], "lookat_world_m": [0.35, 0.0, 0.86]},
+      {"name": "wide_oblique", "eye_world_m": [2.0, 2.25, 1.65], "lookat_world_m": [0.38, 0.0, 0.84]}
+    ]
+  },
+  "appearance": {
+    "graphite_rgb": [0.11, 0.14, 0.18],
+    "blue_rgb": [0.08, 0.28, 0.48],
+    "cable_orange_rgb": [0.95, 0.32, 0.06],
+    "dome_intensity": 420.0,
+    "key_intensity": 650.0,
+    "exposure": -0.8
+  },
+  "simready": {
+    "seattle_table": true,
+    "simple_room": false,
+    "table_position_m": [0.82, 0.0, 0.43],
+    "table_scale_xyz": [0.7, 0.65, 0.4],
+    "fixture_base_z_m": 0.43,
+    "room_position_m": [0.0, 0.0, 0.0]
+  }
+}

@@ -9,18 +9,43 @@
   "cable_tail": "free",
   "seed": 20261102,
   "sources": {
-    "plug_xy_m": [0.4, -0.24],
-    "adapter_xy_m": [0.4, 0.24],
-    "plug_support_heights_m": [0.68, 0.75, 0.82],
-    "adapter_support_heights_m": [0.72, 0.81, 0.9],
+    "plug_xy_m": [
+      0.4,
+      -0.24
+    ],
+    "adapter_xy_m": [
+      0.4,
+      0.24
+    ],
+    "plug_support_heights_m": [
+      0.68,
+      0.75,
+      0.82
+    ],
+    "adapter_support_heights_m": [
+      0.72,
+      0.81,
+      0.9
+    ],
     "minimum_xy_separation_m": 0.3,
     "pregrasp_clearance_m": 0.1
   },
   "assembly": {
-    "xy_m": [0.4, 0.0],
-    "heights_m": [0.9, 0.96, 1.02]
+    "xy_m": [
+      0.4,
+      0.0
+    ],
+    "heights_m": [
+      0.9,
+      0.96,
+      1.02
+    ]
   },
-  "split_counts": {"train": 15, "dev": 6, "eval": 6},
+  "split_counts": {
+    "train": 15,
+    "dev": 6,
+    "eval": 6
+  },
   "cable_model": {
     "link_count": 24,
     "total_length_m": 0.35,
@@ -29,10 +54,9 @@
   },
   "controller_contract": {
     "pickup_transport_torso": "reference_controller",
-    "ppo_phases": ["ALIGN", "INSERT"],
-    "ppo_action": "bounded_right_tip_pose_residual",
-    "ppo_action_dimension": 6,
+    "alignment_insertion": "reference_controller",
     "left_hand": "reference_adapter_stabilization",
+    "reinforcement_learning": "optional_followup_after_baseline_validation",
     "whole_body_policy_learning": false
   }
 }

@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "recorded_date": "2026-11-02",
   "implementation_sources": [
     {
@@ -37,7 +37,7 @@
     "environment": "isolated Python 3.11 virtual environment installed from pyproject optional test dependencies",
     "pytest": {
       "command": ".venv/bin/python -m pytest -q",
-      "passed": 36,
+      "passed": 57,
       "skipped": 0
     },
     "syntax": {
@@ -49,30 +49,226 @@
       "exit_code": 0
     },
     "module_cli": {
-      "command": ".venv/bin/python -m rby1_cable_assembly --config configs/task.json --output artifacts/layouts-v1.json",
+      "command": ".venv/bin/python -m rby1_cable_assembly --config configs/task.json --output artifacts/layouts-baseline-v2.json",
       "case_count": 27,
       "physics_admitted": false,
       "ppo_trained": false
     },
     "installed_entry_point": "rby1-cable-plan executed successfully",
     "isaac_smoke_help": "executed without importing Isaac runtime",
-    "isaac_force_smoke_executed": false,
+    "isaac_force_smoke_executed": true,
     "full_robot_task_executed": false,
     "ppo_training_executed": false,
     "tested_files_sha256": {
-      "configs/task.json": "9ec26b75a38aa3fe20dba9104d58de65d482e85bd30ef3c0cbd2c6dbad9719be",
       "src/rby1_cable_assembly/__init__.py": "2b9fc67ffa7f319c6311a987a38590f0c1b25734709a0621457d3123296f4ae9",
       "src/rby1_cable_assembly/__main__.py": "891d4c11f17a7705c73179e3b7feee7f65618104a66c376372ee49670a1dfae1",
-      "src/rby1_cable_assembly/layouts.py": "dc1c2b4dabe569898405940da69fae61ec4bcacffea17cc98cc0f9b56aa1630f",
-      "src/rby1_cable_assembly/physical_cable.py": "1ac4aad3ada3170647cbd2b0e95f6ccf22c6891124b732ca0ad8ac368f60495e",
-      "src/rby1_cable_assembly/smoke.py": "31e6262a7d6b13d4492f59249053922b8e1b0254c3bd4ab01f46205aee6b2093",
+      "src/rby1_cable_assembly/assets.py": "68cb458669e545f33135231ae5076ac59f08c5e8ed80bffda9056906c019e062",
+      "src/rby1_cable_assembly/baseline.py": "20609249ba8e4be59c671ec5ee11c5a99e89fc08f71c98793c90d01cd9054ba5",
+      "src/rby1_cable_assembly/layouts.py": "9575b4c5e2ccfdba1d8f997fbb8e1f47e08901f8b04efb8de79bd79008f754f0",
+      "src/rby1_cable_assembly/physical_cable.py": "2073e464dd835c4a160761819cb51fcc6fc16e5714738a7ec1eb2db7f2e47e17",
+      "src/rby1_cable_assembly/preview.py": "1d934b5f8583d68871917678cc8b198d9a713bf71413c459977fa5baab3b036a",
+      "src/rby1_cable_assembly/scene.py": "3ac1b04bf96a3b9c7cc1ada3a9433a158c377d33db9d2b09c09d752e3c4c66e9",
+      "src/rby1_cable_assembly/smoke.py": "c878051d738d97e2687f81ed039959c20ac41038dc0de505811831752ec6c24a",
+      "tests/test_baseline.py": "8add4c5cf69d12be9b64a5a7cf307a6eb7b75bf6f5596ef01f407ff678fe6dfd",
       "tests/test_layouts.py": "2fc5916e12b82ac906777689b73e608572ec071bfc016c037aa57e9645e45ee1",
-      "tests/test_physical_cable.py": "ea1d8b7aed126a3f3c3db253cf949a35005fafe1bf3e8431fc4b15f357af5cf4"
+      "tests/test_physical_cable.py": "6b3b54f8a7a4f7712309c7be3f7f598c2fc0731cb8ac74db6a0e65bd280ec346",
+      "tests/test_scene.py": "a3f38f9ab3eb8c7d225f6f534f1027930809230232376113b73c85034602c5e5",
+      "configs/scene.json": "bcec6e3c767d608a8ee8baedc25e1c17c5147eccf19d874c6bf0ab67ff8f4d75",
+      "configs/task.json": "1c1d5d92f8afb5ca10e1402ac8aa036945dcd7e822e7e8b045e9089ee17aa951"
+    },
+    "force_coupling": {
+      "run_id": "simready-preview-20261102b",
+      "report_sha256": "3bf3b7b99805997d64216b843208a93718bcdf0ff4d4044dc9380001bb22c656",
+      "report": {
+        "test": "physical_cable_force_coupling_not_task_success",
+        "passed": true,
+        "physics_coupling_model_intent": true,
+        "physics_coupling_verified_by_smoke": true,
+        "thresholds": {
+          "plug_delta_x_m": 0.001,
+          "plug_delta_vx_m_s": 0.01,
+          "max_joint_anchor_error_m": 0.005
+        },
+        "results": {
+          "plug_delta_x_m": 0.3525858223438263,
+          "plug_delta_vx_m_s": 0.413794606924057,
+          "max_joint_anchor_error_m": 1.6401335839446526e-08,
+          "finite": true
+        },
+        "force_probe": {
+          "tail": "B",
+          "global_force_n": [
+            0.02,
+            0.0,
+            0.0
+          ],
+          "duration_s": 0.3
+        },
+        "limitations": [
+          "no real robot",
+          "no training",
+          "not an insertion-success measurement"
+        ]
+      },
+      "process_teardown": "report completed before Isaac shutdown stall; supervisor SIGTERM intervention required",
+      "teardown_intervention_sha256": "619bdf1ea662946493a9a1ae6e252db60ec9eac0463cc85bc30c9a177a0e6a1a"
+    },
+    "scene_preview": {
+      "run_id": "simready-preview-20261102i",
+      "report_sha256": "c58a39820c6639b1cbcf3b6aeb44f1f741d0dc60b95748663f559fa62b72a32a",
+      "artifact_type": "scene_preview_not_task_rollout",
+      "physics_simulated": true,
+      "task_control_executed": false,
+      "full_task_success": null,
+      "source_immutable": true,
+      "renderer": {
+        "resolution": [
+          1920,
+          1080
+        ],
+        "mode": "RTX via Isaac Sim Replicator",
+        "asset_loading_updates": 0,
+        "material_warmup_updates": 50,
+        "capture_method": "CPU RGB annotator after render-only updates",
+        "render_only_updates_per_camera": 48,
+        "capture_physics_steps": 0,
+        "capture_on_play": false,
+        "shutdown_mode": "SimulationApp.close(skip_cleanup=True) after successful capture",
+        "bench_placement": {
+          "collision_world_min_m": [
+            0.3025349999999998,
+            -0.31850000000000006,
+            0.028799999999999937
+          ],
+          "collision_world_max_m": [
+            1.134535,
+            0.3185000000000001,
+            0.4288
+          ],
+          "ground_top_m": 0.02,
+          "fixture_base_z_m": 0.43,
+          "tolerance_m": 0.02
+        },
+        "resolved_source_counts": {
+          "robot": {
+            "descendants": 745,
+            "meshes": 35,
+            "materials": 63,
+            "active_colliders": 220
+          },
+          "seattle_table": {
+            "descendants": 12,
+            "meshes": 2,
+            "materials": 3,
+            "active_colliders": 1
+          }
+        }
+      },
+      "renders": [
+        {
+          "name": "wide_front",
+          "sha256": "c4e14c261ee53dd6e47f7d02022e1223d6dff016ae8618181110eb3f502f46fb",
+          "camera": {
+            "name": "wide_front",
+            "eye_world_m": [
+              2.35,
+              -2.1,
+              1.75
+            ],
+            "lookat_world_m": [
+              0.35,
+              0.0,
+              0.86
+            ]
+          }
+        },
+        {
+          "name": "wide_oblique",
+          "sha256": "133620859a2671fe8e61166b8e603dd6b739ceccfd435892ebcb0171255b425c",
+          "camera": {
+            "name": "wide_oblique",
+            "eye_world_m": [
+              2.0,
+              2.25,
+              1.65
+            ],
+            "lookat_world_m": [
+              0.38,
+              0.0,
+              0.84
+            ]
+          }
+        }
+      ],
+      "process_exit_code": 0,
+      "supervisor_intervention_required": false,
+      "process_teardown": "official immediate-exit mode after PNGs and report completed; full graceful cleanup is bypassed"
+    },
+    "height_varying_task_executed": false,
+    "nominal_baseline": {
+      "run_id": "simready-preview-20261102g",
+      "report_sha256": "4528f038ad968a53dcc722dfcc2a2ebbd76d63dc1ceff8717cf9870ea60659a3",
+      "runtime_validated": true,
+      "actual_control_steps": 1490,
+      "terminal_observed": true,
+      "nominal_controller_task_success": false,
+      "terminal_evaluation_valid": true,
+      "termination_reason": "forbidden_contact",
+      "external_forbidden_contact_load_peak_n": 4.485421657562256,
+      "sampled_max_joint_anchor_gap_m": 4.995673399631833e-06,
+      "source_immutable": true,
+      "height_variation_executed": false,
+      "full_height_varying_task_success": null,
+      "process_exit_code": 0,
+      "caveat": "one nominal train-seed attempt; no cableless paired control and no claim of cable-caused failure"
     }
   },
   "asset_copies": [],
   "parameter_provenance": {
     "configs/task.json": "simulation design assumptions, not hardware measurements or admitted layouts",
-    "physical_cable_defaults": "inherited rigid-link prototype assumptions; bending/torsional stiffness not calibrated"
+    "physical_cable_defaults": "inherited rigid-link prototype assumptions; bending/torsional stiffness not calibrated",
+    "configs/scene.json": "simulation appearance and scaled bench/fixture placement assumptions; composed runtime world bounds checked, not hardware measurements"
+  },
+  "previous_verification": {
+    "commit": "c22e8b02c9ed1992a08d8c7fbcf50b8308411295",
+    "pytest_passed": 36,
+    "isaac_force_smoke_executed": false,
+    "full_robot_task_executed": false
+  },
+  "scene_assets": {
+    "robot_upstream_repository": "https://github.com/RainbowRobotics/rby1-sim-isaac",
+    "robot_upstream_commit": "e2415548e5d6db712ecbff2074741b70261d0cbf",
+    "source_files": {
+      "robot": {
+        "relative_path": "assets/generated/tasks/rj45-v1/robot.usda",
+        "sha256": "797282bdb19982fdf629cc87478d2a4edee218b8744d82d75aca326979ea222c"
+      },
+      "plug": {
+        "relative_path": "assets/generated/tasks/rj45-v1/plug.usda",
+        "sha256": "a5de73a569df4da2a87436e214bdcc07208dddb42b0bfbc67787d514aa3529a9"
+      },
+      "socket": {
+        "relative_path": "assets/generated/tasks/rj45-v1/socket.usda",
+        "sha256": "d0f436ca28bbe2091377681e44320558061fd60311fa0f5f6dbac7fba8197c64"
+      },
+      "rby1_model": {
+        "relative_path": "assets/cache/rby1/model_v_1_2_m.usd",
+        "sha256": "d72d5e97fded5d4e6e5f59d0248753d3ba7814d00b6bf7eeee9652ac265f069a"
+      }
+    },
+    "external_runtime_references": {
+      "isaac_seattle_lab_table": {
+        "physical_role": "physical_interaction_static",
+        "verified_url": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Props/Mounts/SeattleLabTable/table_instanceable.usd",
+        "verified_sha256": "479ed8fd374d8eafdedf3ca3b9d0d5981ffc6d5c5016929347f748be93d5df17"
+      },
+      "isaac_simple_room": {
+        "physical_role": "visual_background",
+        "verified_url": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Environments/Simple_Room/simple_room.usd",
+        "verified_sha256": "6a1f66ad8ff255db16b35de7a5a5b5c40f3acb257b8504ab23562fe95660db4d"
+      }
+    },
+    "external_runtime_integrity_scope": "recorded manifest and independently fetched top-layer SHA; nested mesh/collider composition checked at runtime; dependency bytes are not fully pinned",
+    "binaries_committed": false
   }
 }
