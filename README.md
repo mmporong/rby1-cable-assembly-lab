@@ -17,7 +17,7 @@
 
 ## 제어와 선택적 강화학습
 
-높이별 PREGRASP는 충돌 검사를 거친 양팔 자세에 측정 관절값이 도달했는지 먼저 확인한다. 이어 양손을 수직으로 올린 뒤, 몸통 6축과 양팔 14축을 함께 푸는 결합 DLS 제어기로 공급 위치에 접근한다. 바깥쪽 관절 한계에 걸린 축은 reduced Jacobian 풀이에서 제외하고 나머지 축으로 목표를 다시 푼다. ALIGN에서는 raw 목표가 끝 관절각에 닿은 축을 경계에 유지한 채, 남은 축의 reduced Jacobian을 다시 계산한다. `torso_1`에는 제어기 내부의 작업공간 상한과 최종 drive cap을 적용하며, 양의 중력 보정량은 raw 목표 상한에서 미리 남겨 둔다. INSERT는 기존 RJ45 기준 제어 경로와 몸통 hold를 유지한다. 0.005rad 명령 변화 상한, 여유각, 물리 관절 한계, source clearance step 0.04rad, 기존 접촉 판정과 1N 금지 접촉·25N hard limit은 바꾸지 않았다.
+높이별 PREGRASP는 충돌 검사를 거친 양팔 자세에 측정 관절값이 도달했는지 먼저 확인한다. 이어 양손을 수직으로 올린 뒤, 몸통 6축과 양팔 14축을 함께 푸는 결합 DLS 제어기로 공급 위치에 접근한다. 바깥쪽 관절 한계에 걸린 축은 reduced Jacobian 풀이에서 제외하고 나머지 축으로 목표를 다시 푼다. ALIGN에서는 raw 목표가 끝 관절각에 닿은 축을 경계에 유지한 채, 남은 축의 reduced Jacobian을 다시 계산한다. 경계에 고정한 축의 측정 움직임은 0으로 보고, 그 축의 가상 움직임을 남은 task 오차에서 빼지 않는다. 정렬 오차가 작아지면 nullspace 움직임을 끄고, 자유 축의 DLS primary 변화량만 gain 0.25로 누적하는 bounded raw reference를 사용한다. 포화 축은 누적에서 제외하며, phase·retry·gate 상태가 바뀌면 reference를 다시 초기화한다. 물리 한계와 중력 보정 후 여유 범위에서 clamp해 windup을 막는다. INSERT는 기존 RJ45 기준 제어 경로와 몸통 hold를 유지한다. 0.005rad 명령 변화 상한, 기존 PhysX drive gain·속도·timeout, source clearance step 0.04rad, 접촉 판정과 1N 금지 접촉·25N hard limit은 바꾸지 않았다.
 
 강화학습은 기준 제어가 반복적으로 실패하는 구간과 개선 목표가 확인될 때 선택하는 후속 실험이다. 필요하면 정렬·삽입의 작은 잔차 보정을 학습하고 같은 높이·seed에서 기준 제어와 비교한다. 기존 `rby1-assembly-lab`의 PPO 3/8·무보정 2/8은 이 저장소의 결과로 사용하지 않는다.
 
@@ -113,11 +113,13 @@ python -m rby1_cable_assembly.height_baseline \
   --output-dir artifacts/height-case
 ```
 
+게시용 영상이 필요하면 `--record-video --video-presentation`을 함께 준다. 해상도를 생략하면 기본 1920×1080으로 기록하며, +X 방향의 전체 장면에서 시작해 ALIGN 또는 INSERT에서 양손 파지와 물체 위치 조건이 3회 연속 확인되면 가까운 구도로 바꾼다. 바닥은 collider와 물리 재질을 보존한 채 무광 slate 시각 재질만 적용한다. 종료 프레임은 자동 reset 전에 남기도록 구현했다. 실제 GPU 실행의 960×540 첫 프레임에서 slate 바닥과 grid 제거는 확인했지만, 최종 1920×1080 출력, 가까운 구도 전환, 팔 가림과 종료 프레임은 아직 검증하지 않았다.
+
 높이별 장면은 플러그 받침, 어댑터 rail, 케이블 tray와 가이드의 받침 9개가 작업대 경계에서 9mm 이상 안쪽에 있는지 runtime gate로 검사한다. 작업대의 runtime local scale은 `(0.9, 0.65, 0.4)`이며, 공식 에셋 루트의 90도 회전을 반영한 world Y 경계는 ±0.4095m, world X 앞 경계는 0.377535m다. 케이블의 첫 6개 링크는 -Y로 곧게 빼고 이후 자유단을 +X 방향 tray로 돌린다. 조립 위치는 정적 rail이 없는 공중 목표이며, 파지한 어댑터를 왼손이 유지하는 조건이다.
 
 공중 조립 장면으로 바꾼 단일 높이 case에서도 양손은 공급 위치 위까지 접근했지만 `link_torso_1`과 작업대의 금지 접촉으로 종료됐다. 이 결과를 바탕으로 `torso_1` 작업공간 상한을 0.94rad로 두었다. 이 값은 공식 RB-Y1의 `torso_0/1` FK, `link_torso_1` 캡슐과 작업대 AABB만 계산한 시뮬레이션 제어값이다. 실물 관절의 hard limit이나 다른 링크까지 포함한 충돌 안전을 뜻하지 않는다.
 
-작업공간 상한·중력 보정 예약·관절 active-set은 GPU에서 실행됐지만, 처음 실행은 케이블 가이드와 오른손 손가락이 닿아 파지 증거를 남기지 못했다. 가이드 배치를 고친 다음 실행에서는 양손 접촉과 리프트가 확인됐고 금지 접촉 peak는 0N이었다. 다만 ALIGN을 세 차례 시도한 뒤 retry limit으로 끝나 정렬·삽입 성공에는 이르지 못했다. ALIGN 전용 raw 목표 포화 처리를 더한 현재 제어기는 GPU에서 실행 중이며 결과는 아직 나오지 않았다. 수치와 실행별 SHA는 [출처 기록](docs/provenance.json)에 있다.
+작업공간 상한·중력 보정 예약·관절 active-set은 GPU에서 실행됐지만, 처음 실행은 케이블 가이드와 오른손 손가락이 닿아 파지 증거를 남기지 못했다. 가이드 배치를 고친 뒤에는 양손 접촉과 리프트가 확인됐고 금지 접촉 peak는 0N이었다. raw 목표 포화 처리와 고정 축 계산을 차례로 고친 실행도 양손 파지를 유지한 채 ALIGN까지 갔지만 retry limit으로 끝났다. 정렬 근처의 nullspace 움직임과 모든 제어축의 raw 범위를 제한한 n 실행도 2,821 step에서 `grasp_both=true`, 금지 접촉 peak 0N을 유지했으나 retry limit으로 종료됐다. bounded persistent raw reference를 넣은 o 실행은 GPU에서 진행 중이며 결과는 아직 확정되지 않았다. 정렬·삽입 성공으로 판단한 실행은 없다. 수치와 실행별 SHA는 [출처 기록](docs/provenance.json)에 있다.
 
 ## 이전 프로젝트와의 관계
 
