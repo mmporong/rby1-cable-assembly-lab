@@ -11,6 +11,7 @@ from rby1_cable_assembly.height_controller import (
     CLEARANCE_POSTURE_TOLERANCE_RAD,
     CONTROLLED_DOF,
     TASK_DOF,
+    TORSO_1_CONTROLLED_INDEX,
     bounded_posture_targets,
     bounded_joint_targets,
     clearance_posture_mask,
@@ -24,8 +25,12 @@ from rby1_cable_assembly.height_controller import (
     stack_bimanual_jacobian,
     vertical_lift_mask,
     vertical_only_twist,
+    workspace_applied_joint_targets,
+    workspace_constrained_joint_limits,
+    workspace_raw_reference_joint_limits,
 )
 from rby1_cable_assembly.height_baseline import _arguments, case_report, rewrite_height_report
+from rby1_cable_assembly.height_task import HeightCase, derive_case_overrides
 
 
 def _problem(batch: int = 1):
@@ -65,6 +70,220 @@ def test_controlled_joint_ids_has_exact_coupled_order():
 def test_controlled_joint_ids_rejects_wrong_count_or_overlap(groups):
     with pytest.raises(ValueError):
         controlled_joint_ids(*groups)
+
+
+def test_workspace_constraint_caps_only_torso_1_on_a_limit_copy():
+    physical = np.tile(
+        np.asarray((-2.0, 2.0), dtype=np.float64),
+        (2, CONTROLLED_DOF, 1),
+    )
+    original = physical.copy()
+    constrained = workspace_constrained_joint_limits(physical, 0.94)
+    assert np.array_equal(physical, original)
+    assert np.all(constrained[:, TORSO_1_CONTROLLED_INDEX, 1] == 0.94)
+    unchanged = np.ones(CONTROLLED_DOF, dtype=bool)
+    unchanged[TORSO_1_CONTROLLED_INDEX] = False
+    assert np.array_equal(constrained[:, unchanged], physical[:, unchanged])
+
+
+def test_workspace_constraint_leaves_physical_limit_when_disabled():
+    physical = np.tile(
+        np.asarray((-2.0, 2.0), dtype=np.float64),
+        (1, CONTROLLED_DOF, 1),
+    )
+    constrained = workspace_constrained_joint_limits(physical, None)
+    assert np.array_equal(constrained, physical)
+    assert constrained is not physical
+
+
+def test_workspace_raw_limit_reserves_only_positive_gravity_bias():
+    physical = np.tile(
+        np.asarray((-2.0, 2.0), dtype=np.float64),
+        (2, CONTROLLED_DOF, 1),
+    )
+    gravity_bias = np.zeros((2, CONTROLLED_DOF), dtype=np.float64)
+    gravity_bias[0, TORSO_1_CONTROLLED_INDEX] = 0.0055
+    gravity_bias[1, TORSO_1_CONTROLLED_INDEX] = -0.0055
+    original_limits = physical.copy()
+    original_bias = gravity_bias.copy()
+
+    raw_limits = workspace_raw_reference_joint_limits(
+        physical, 0.94, gravity_bias
+    )
+
+    assert raw_limits[0, TORSO_1_CONTROLLED_INDEX, 1] == pytest.approx(0.9345)
+    assert raw_limits[1, TORSO_1_CONTROLLED_INDEX, 1] == pytest.approx(0.94)
+    unchanged = np.ones(CONTROLLED_DOF, dtype=bool)
+    unchanged[TORSO_1_CONTROLLED_INDEX] = False
+    assert np.array_equal(raw_limits[:, unchanged], physical[:, unchanged])
+    assert np.array_equal(physical, original_limits)
+    assert np.array_equal(gravity_bias, original_bias)
+
+
+def test_workspace_final_drive_cap_changes_only_torso_1_on_a_copy():
+    applied = np.arange(2 * CONTROLLED_DOF, dtype=np.float64).reshape(
+        2, CONTROLLED_DOF
+    )
+    applied[:, TORSO_1_CONTROLLED_INDEX] = (0.9455, 0.8)
+    original = applied.copy()
+
+    capped = workspace_applied_joint_targets(applied, 0.94)
+
+    assert capped[:, TORSO_1_CONTROLLED_INDEX].tolist() == [0.94, 0.8]
+    unchanged = np.ones(CONTROLLED_DOF, dtype=bool)
+    unchanged[TORSO_1_CONTROLLED_INDEX] = False
+    assert np.array_equal(capped[:, unchanged], applied[:, unchanged])
+    assert np.array_equal(applied, original)
+
+
+def test_workspace_positive_bias_reservation_reaches_but_never_exceeds_drive_cap():
+    physical = np.tile(
+        np.asarray((-2.0, 2.0), dtype=np.float64),
+        (1, CONTROLLED_DOF, 1),
+    )
+    gravity_bias = np.zeros((1, CONTROLLED_DOF), dtype=np.float64)
+    gravity_bias[0, TORSO_1_CONTROLLED_INDEX] = 0.0055
+    raw_limits = workspace_raw_reference_joint_limits(
+        physical, 0.94, gravity_bias
+    )
+    raw_reference = np.zeros((1, CONTROLLED_DOF), dtype=np.float64)
+    raw_reference[0, TORSO_1_CONTROLLED_INDEX] = raw_limits[
+        0, TORSO_1_CONTROLLED_INDEX, 1
+    ]
+    applied = workspace_applied_joint_targets(
+        raw_reference + gravity_bias, 0.94
+    )
+    assert applied[0, TORSO_1_CONTROLLED_INDEX] == pytest.approx(0.94)
+
+
+def test_torso_1_workspace_boundary_recovers_without_freezing_other_joints():
+    jacobian, twist, current, preferred, physical = _problem()
+    limits = workspace_constrained_joint_limits(physical, 0.94)
+    current[0, TORSO_1_CONTROLLED_INDEX] = 0.94
+    twist[0, 0] = 0.1
+    jacobian[0, 0, :] = 0.0
+    jacobian[0, 0, 0] = 1.0
+    preferred[0, TORSO_1_CONTROLLED_INDEX] = 1.2
+    delta = _solve(jacobian, twist, current, preferred, limits)
+    targets = bounded_joint_targets(
+        current,
+        delta,
+        limits,
+        joint_limit_margin_rad=1.0e-4,
+    )
+    assert delta[0, 0] > 0.09
+    assert delta[0, TORSO_1_CONTROLLED_INDEX] <= 0.0
+    assert targets[0, TORSO_1_CONTROLLED_INDEX] == pytest.approx(0.9399)
+
+
+def test_saturated_joint_is_removed_and_reduced_jacobian_retracks_task():
+    jacobian, twist, current, preferred, physical = _problem()
+    jacobian[:] = 0.0
+    jacobian[0, 0, 0] = 1.0
+    jacobian[0, 0, TORSO_1_CONTROLLED_INDEX] = 1.0
+    twist[0, 0] = 0.1
+    limits = workspace_constrained_joint_limits(physical, 0.94)
+    current[0, TORSO_1_CONTROLLED_INDEX] = 0.94
+    originals = tuple(
+        value.copy() for value in (jacobian, twist, current, preferred, limits)
+    )
+
+    delta, diagnostics = _solve(
+        jacobian,
+        twist,
+        current,
+        preferred,
+        limits,
+        nullspace_gain=0.0,
+        return_diagnostics=True,
+    )
+
+    assert delta[0, TORSO_1_CONTROLLED_INDEX] == 0.0
+    assert delta[0, 0] == pytest.approx(0.1 / (1.0 + 0.01**2))
+    assert (jacobian @ delta[..., None])[0, 0, 0] == pytest.approx(
+        0.1 / (1.0 + 0.01**2)
+    )
+    assert diagnostics["outward_saturated_joint_count"].tolist() == [1]
+    assert diagnostics["joint_limit_active_set_iterations"].tolist() == [1]
+    for value, original in zip(
+        (jacobian, twist, current, preferred, limits), originals, strict=True
+    ):
+        assert np.array_equal(value, original)
+
+
+def test_align_target_saturation_holds_boundary_and_retracks_with_free_joint():
+    jacobian, twist, current, preferred, physical = _problem()
+    jacobian[:] = 0.0
+    jacobian[0, 0, 0] = 1.0
+    jacobian[0, 0, TORSO_1_CONTROLLED_INDEX] = 1.0
+    twist[0, 0] = 0.1
+    gravity_bias = np.zeros_like(current)
+    gravity_bias[0, TORSO_1_CONTROLLED_INDEX] = 0.0055
+    limits = workspace_raw_reference_joint_limits(
+        physical, 0.94, gravity_bias
+    )
+    raw_upper = limits[0, TORSO_1_CONTROLLED_INDEX, 1]
+    current[0, TORSO_1_CONTROLLED_INDEX] = raw_upper - 0.001
+    preferred[:] = current
+    headroom = np.full_like(current, 0.005)
+    headroom[0, 0] = 0.004
+    originals = tuple(
+        value.copy()
+        for value in (
+            jacobian,
+            twist,
+            current,
+            preferred,
+            limits,
+            headroom,
+        )
+    )
+
+    legacy_delta = _solve(
+        jacobian,
+        twist,
+        current,
+        preferred,
+        limits,
+        max_joint_delta_rad=0.005,
+        nullspace_gain=0.0,
+        position_headroom=headroom,
+    )
+    delta, diagnostics = _solve(
+        jacobian,
+        twist,
+        current,
+        preferred,
+        limits,
+        max_joint_delta_rad=0.005,
+        nullspace_gain=0.0,
+        position_headroom=headroom,
+        target_saturation_active=True,
+        return_diagnostics=True,
+    )
+    raw_target = current + delta
+    applied_target = workspace_applied_joint_targets(
+        raw_target + gravity_bias, 0.94
+    )
+
+    assert legacy_delta[0, 0] == pytest.approx(0.001)
+    assert legacy_delta[0, TORSO_1_CONTROLLED_INDEX] == pytest.approx(0.001)
+    assert delta[0, TORSO_1_CONTROLLED_INDEX] == pytest.approx(0.001)
+    assert raw_target[0, TORSO_1_CONTROLLED_INDEX] == pytest.approx(raw_upper)
+    assert applied_target[0, TORSO_1_CONTROLLED_INDEX] == pytest.approx(0.94)
+    assert delta[0, 0] == pytest.approx(0.004)
+    assert (jacobian @ delta[..., None])[0, 0, 0] == pytest.approx(0.005)
+    assert np.all(np.abs(delta) <= 0.005 + 1.0e-12)
+    assert np.all(np.abs(delta) <= headroom + 1.0e-12)
+    assert diagnostics["target_saturated_joint_count"].tolist() == [1]
+    assert diagnostics["outward_saturated_joint_count"].tolist() == [0]
+    assert diagnostics["joint_limit_active_set_iterations"].tolist() == [1]
+    for value, original in zip(
+        (jacobian, twist, current, preferred, limits, headroom),
+        originals,
+        strict=True,
+    ):
+        assert np.array_equal(value, original)
 
 
 def test_stack_bimanual_jacobian_preserves_physx_rows_and_joint_order():
@@ -184,6 +403,8 @@ def test_controller_state_keeps_uncomputed_coupled_fields_none_during_lift():
     assert state["jacobian_minimum_singular_value"] is None
     assert state["joint_limit_recovery_active"] is None
     assert state["outward_saturated_joint_count"] is None
+    assert state["target_saturated_joint_count"] is None
+    assert state["joint_limit_active_set_iterations"] is None
 
 
 def test_motion_snapshot_compares_commanded_and_measured_jacobian_motion():
@@ -318,6 +539,46 @@ def test_controller_config_uses_additive_block_and_frozen_runtime_fallbacks():
     assert config.damping == 0.02
     assert config.max_joint_delta_rad == 0.03
     assert config.nullspace_gain == 0.2
+    assert config.workspace_torso_1_upper_rad is None
+
+
+def test_controller_config_accepts_optional_torso_1_workspace_upper_bound():
+    fallback = SimpleNamespace(dls_damping=0.02, max_joint_delta_rad=0.03)
+    config = controller_config(
+        {"height_coupled_ik": {"workspace_torso_1_upper_rad": 0.94}}, fallback
+    )
+    assert config.workspace_torso_1_upper_rad == pytest.approx(0.94)
+
+
+def test_height_case_derives_torso_1_workspace_upper_bound():
+    task = {
+        "task_id": "rj45-v1",
+        "plug": {
+            "shaft_height_m": 0.02,
+            "initial_position_m": [0.0, 0.0, 0.0],
+        },
+        "socket": {"outer_height_m": 0.04},
+        "controller": {
+            "initial_clearance_joint_positions_rad": [
+                0.7, 0.0, 0.0, -2.1, 0.0, 1.4, 0.0
+            ],
+            "torso_work_joint_positions_rad": [0.0] * 6,
+            "dls_damping": 0.1,
+            "max_joint_delta_rad": 0.04,
+        },
+    }
+    case = HeightCase(
+        "case",
+        "train",
+        (0.0, 0.0, 0.7),
+        (0.0, 0.0, 0.9),
+        (0.0, 0.0, 1.0),
+        0.1,
+    )
+    overrides = derive_case_overrides(case, task)
+    coupled = overrides["height_coupled_ik"]
+    assert coupled["workspace_torso_1_upper_rad"] == pytest.approx(0.94)
+    assert coupled["max_joint_delta_rad"] == pytest.approx(0.04)
 
 
 def test_initial_clearance_uses_the_frozen_collision_screened_arm_posture():

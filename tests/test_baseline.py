@@ -178,6 +178,29 @@ def test_controller_sample_preserves_raw_phase_contact_and_reason_evidence():
     json.dumps(baseline._json_value(result), allow_nan=False)
 
 
+
+def test_controller_telemetry_keeps_raw_and_applied_drive_targets_distinct():
+    raw = np.zeros((1, 20))
+    raw[0, 1] = 0.9345
+    applied = raw.copy()
+    applied[0, 1] = 0.94
+    gravity = np.zeros((1, 20))
+    gravity[0, 1] = 31.5
+    snapshot = {
+        "phase": np.asarray([0]),
+        "raw_joint_reference_rad": raw,
+        "applied_joint_position_target_rad": applied,
+        "model_gravity_torque_nm": gravity,
+    }
+    sample = baseline._json_value(
+        baseline.controller_sample_from_snapshot(snapshot, 1, {})
+    )["snapshot"]
+    assert sample["raw_joint_reference_rad"][0][1] == pytest.approx(0.9345)
+    assert sample["applied_joint_position_target_rad"][0][1] == pytest.approx(0.94)
+    assert sample["model_gravity_torque_nm"][0][1] == pytest.approx(31.5)
+    assert raw[0, 1] == pytest.approx(0.9345)
+
+
 def test_jsonl_record_is_normalized_and_flushed():
     class FlushTrackingStream(io.StringIO):
         flush_count = 0

@@ -19,7 +19,9 @@ from .scene import _cube, _hide_collision_only_geometry, _reference, load_scene_
 NEST_PARTS = ("pickup_nest", "pickup_nest_plate", "pickup_locator_left",
               "pickup_locator_right", "pickup_locator_front")
 HEIGHT_BENCH_X_SHIFT_M = 0.075
+HEIGHT_BENCH_LOCAL_X_SCALE = 0.9
 MINIMUM_SUPPORT_FOOTPRINT_MARGIN_M = 0.009
+CABLE_STRAIGHT_EXIT_LINK_COUNT = 6
 
 
 def staged_cable_boundaries(anchor, exit_direction, config: PhysicalCableConfig) -> np.ndarray:
@@ -31,7 +33,10 @@ def staged_cable_boundaries(anchor, exit_direction, config: PhysicalCableConfig)
     points = [anchor.copy()]
     side = np.asarray((1.0, 0.0, 0.0))
     for index in range(config.link_count):
-        blend = min(index / 2.0, 1.0)
+        if index < CABLE_STRAIGHT_EXIT_LINK_COUNT:
+            blend = 0.0
+        else:
+            blend = min((index - CABLE_STRAIGHT_EXIT_LINK_COUNT + 1) / 2.0, 1.0)
         direction = (1 - blend) * exit_direction + blend * side
         direction /= np.linalg.norm(direction)
         points.append(points[-1] + config.segment_length_m * direction)
@@ -91,7 +96,13 @@ def prepare_runtime_bench(stage, env_root: str, case: HeightCase, *,
     scale = bench.GetAttribute("xformOp:scale")
     if not scale.IsValid():
         scale = UsdGeom.Xformable(bench).AddScaleOp(UsdGeom.XformOp.PrecisionDouble).GetAttr()
-    scale.Set(Gf.Vec3d(*config["simready"]["table_scale_xyz"]))
+    configured_bench_scale = tuple(config["simready"]["table_scale_xyz"])
+    runtime_bench_scale = (
+        HEIGHT_BENCH_LOCAL_X_SCALE,
+        configured_bench_scale[1],
+        configured_bench_scale[2],
+    )
+    scale.Set(Gf.Vec3d(*runtime_bench_scale))
     counts = usd_subtree_counts(stage, bench_path)
     if counts["meshes"] <= 0 or counts["active_colliders"] <= 0:
         raise RuntimeError("runtime bench references lack resolved meshes or collision geometry")
@@ -241,7 +252,10 @@ def prepare_runtime_bench(stage, env_root: str, case: HeightCase, *,
         "case_id": case.case_id, "env_root": env_root, "collider_paths": list(paths),
         "bench_asset": bench_uri, "canonical_simready": bench_asset is None,
         "resolved_bench_geometry": counts, "bench_translation_world_m": xyz,
-        "bench_scale_xyz": config["simready"]["table_scale_xyz"],
+        "bench_scale_xyz": list(runtime_bench_scale),
+        "bench_configured_scale_xyz": list(configured_bench_scale),
+        "bench_runtime_local_x_scale": HEIGHT_BENCH_LOCAL_X_SCALE,
+        "bench_world_y_expansion_local_axis": "x_due_to_canonical_90deg_z_rotation",
         "bench_configured_position_world_m": list(configured_bench_position),
         "bench_runtime_x_shift_m": HEIGHT_BENCH_X_SHIFT_M,
         "bench_collision_min_world_m": list(box.GetMin()), "bench_collision_max_world_m": list(box.GetMax()),
@@ -255,7 +269,8 @@ def prepare_runtime_bench(stage, env_root: str, case: HeightCase, *,
         "support_design": "source plug nest, narrow adapter supply rail, and cable staging",
         "assembly_target_support": "free_space_no_static_rail_adapter_remains_held_by_gripper",
         "assembly_target_world_m": list(case.assembly_frame_origin_world_m),
-        "cable_staging": {"layout": "canonical -Y exit turns toward +X in three links",
+        "cable_staging": {"layout": "canonical -Y exit remains straight for six links before +X turn",
+                          "straight_exit_link_count": CABLE_STRAIGHT_EXIT_LINK_COUNT,
                           "tray_supports_from_boundary_index": 6,
                           "tray_size_m": list(tray_size), "tray_top_world_m": tray_top,
                           "tray_center_xy_world_m": tray_center[:2].tolist(),

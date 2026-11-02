@@ -73,6 +73,7 @@ def derive_case_overrides(case: HeightCase, frozen_task: dict[str, Any]) -> dict
             "max_joint_delta_rad": float(controller.get("max_joint_delta_rad", 0.005)),
             "nullspace_gain": 0.05,
             "joint_limit_margin_rad": 1.0e-4,
+            "workspace_torso_1_upper_rad": 0.94,
             "preferred_joint_positions_rad": preferred,
         },
         "dimension_source": "verified generated collider geometry and frozen task dimensions",

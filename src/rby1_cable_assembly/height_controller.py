@@ -17,6 +17,7 @@ import numpy as np
 CONTROLLED_DOF = 20
 TASK_DOF = 12
 ARM_DOF = 7
+TORSO_1_CONTROLLED_INDEX = 1
 CLEARANCE_POSTURE_TOLERANCE_RAD = 0.003
 LEGACY_PREGRASP_KEYS = frozenset(
     {
@@ -36,6 +37,7 @@ class CoupledControllerConfig:
     nullspace_gain: float = 0.05
     joint_limit_margin_rad: float = 1.0e-4
     preferred_joint_positions_rad: tuple[float, ...] | None = None
+    workspace_torso_1_upper_rad: float | None = None
 
     def __post_init__(self) -> None:
         values = (
@@ -55,6 +57,14 @@ class CoupledControllerConfig:
             and len(self.preferred_joint_positions_rad) != CONTROLLED_DOF
         ):
             raise ValueError("preferred posture must contain 20 joint positions")
+        if (
+            self.workspace_torso_1_upper_rad is not None
+            and (
+                not isinstance(self.workspace_torso_1_upper_rad, (int, float))
+                or not np.isfinite(self.workspace_torso_1_upper_rad)
+            )
+        ):
+            raise ValueError("torso_1 workspace upper bound must be finite")
 
 
 def controller_config(task_controller: dict[str, Any], fallback: Any) -> CoupledControllerConfig:
@@ -79,6 +89,11 @@ def controller_config(task_controller: dict[str, Any], fallback: Any) -> Coupled
         nullspace_gain=float(block.get("nullspace_gain", 0.05)),
         joint_limit_margin_rad=float(block.get("joint_limit_margin_rad", 1.0e-4)),
         preferred_joint_positions_rad=preferred,
+        workspace_torso_1_upper_rad=(
+            None
+            if block.get("workspace_torso_1_upper_rad") is None
+            else float(block["workspace_torso_1_upper_rad"])
+        ),
     )
 
 
@@ -95,6 +110,117 @@ def controlled_joint_ids(
     result = groups[0] + groups[1] + groups[2]
     if len(set(result)) != CONTROLLED_DOF or any(not isinstance(value, int) for value in result):
         raise ValueError("controlled joint IDs must be 20 unique integers")
+    return result
+
+
+def workspace_constrained_joint_limits(
+    physical_limits: Any,
+    torso_1_upper_rad: float | None,
+):
+    """Return controller-only limits with an optional torso_1 workspace cap."""
+
+    if physical_limits.shape[-2:] != (CONTROLLED_DOF, 2):
+        raise ValueError("workspace limits require B x 20 x 2 joint limits")
+    result = (
+        physical_limits.clone()
+        if hasattr(physical_limits, "clone")
+        else np.array(physical_limits, copy=True)
+    )
+    if torso_1_upper_rad is None:
+        return result
+    if not isinstance(torso_1_upper_rad, (int, float)) or not np.isfinite(
+        torso_1_upper_rad
+    ):
+        raise ValueError("torso_1 workspace upper bound must be finite")
+    if hasattr(result, "clamp"):
+        effective_upper = result[..., TORSO_1_CONTROLLED_INDEX, 1].clamp(
+            max=torso_1_upper_rad
+        )
+        invalid = effective_upper <= result[..., TORSO_1_CONTROLLED_INDEX, 0]
+        if bool(invalid.any()):
+            raise ValueError("torso_1 workspace upper bound leaves no valid range")
+    else:
+        effective_upper = np.minimum(
+            result[..., TORSO_1_CONTROLLED_INDEX, 1], torso_1_upper_rad
+        )
+        if np.any(
+            effective_upper <= result[..., TORSO_1_CONTROLLED_INDEX, 0]
+        ):
+            raise ValueError("torso_1 workspace upper bound leaves no valid range")
+    result[..., TORSO_1_CONTROLLED_INDEX, 1] = effective_upper
+    return result
+
+
+def workspace_raw_reference_joint_limits(
+    physical_limits: Any,
+    torso_1_upper_rad: float | None,
+    gravity_position_bias_rad: Any,
+):
+    """Reserve positive gravity bias below the final torso_1 drive cap."""
+
+    result = workspace_constrained_joint_limits(
+        physical_limits, torso_1_upper_rad
+    )
+    if torso_1_upper_rad is None:
+        return result
+    if gravity_position_bias_rad.shape != physical_limits.shape[:-1]:
+        raise ValueError("gravity position bias must have shape B x 20")
+    if hasattr(gravity_position_bias_rad, "clamp_min"):
+        positive_bias = gravity_position_bias_rad[
+            ..., TORSO_1_CONTROLLED_INDEX
+        ].clamp_min(0.0)
+        reserved_upper = result[..., TORSO_1_CONTROLLED_INDEX, 1].minimum(
+            torso_1_upper_rad - positive_bias
+        )
+        invalid = reserved_upper <= result[..., TORSO_1_CONTROLLED_INDEX, 0]
+        if bool(invalid.any()):
+            raise ValueError("gravity reservation leaves no torso_1 range")
+    else:
+        bias_np = np.asarray(gravity_position_bias_rad)
+        if not np.isfinite(bias_np).all():
+            raise RuntimeError("gravity position bias must be finite")
+        positive_bias = np.maximum(
+            bias_np[..., TORSO_1_CONTROLLED_INDEX], 0.0
+        )
+        reserved_upper = np.minimum(
+            result[..., TORSO_1_CONTROLLED_INDEX, 1],
+            torso_1_upper_rad - positive_bias,
+        )
+        if np.any(reserved_upper <= result[..., TORSO_1_CONTROLLED_INDEX, 0]):
+            raise ValueError("gravity reservation leaves no torso_1 range")
+    result[..., TORSO_1_CONTROLLED_INDEX, 1] = reserved_upper
+    return result
+
+
+def workspace_applied_joint_targets(
+    applied_targets: Any,
+    torso_1_upper_rad: float | None,
+):
+    """Clamp the final applied torso_1 target without changing other joints."""
+
+    if applied_targets.shape[-1] != CONTROLLED_DOF:
+        raise ValueError("workspace applied targets require B x 20 joints")
+    result = (
+        applied_targets.clone()
+        if hasattr(applied_targets, "clone")
+        else np.array(applied_targets, copy=True)
+    )
+    if torso_1_upper_rad is None:
+        return result
+    if not isinstance(torso_1_upper_rad, (int, float)) or not np.isfinite(
+        torso_1_upper_rad
+    ):
+        raise ValueError("torso_1 workspace upper bound must be finite")
+    if hasattr(result, "clamp"):
+        result[..., TORSO_1_CONTROLLED_INDEX] = result[
+            ..., TORSO_1_CONTROLLED_INDEX
+        ].clamp(max=torso_1_upper_rad)
+    else:
+        if not np.isfinite(result).all():
+            raise RuntimeError("applied joint targets must be finite")
+        result[..., TORSO_1_CONTROLLED_INDEX] = np.minimum(
+            result[..., TORSO_1_CONTROLLED_INDEX], torso_1_upper_rad
+        )
     return result
 
 
@@ -247,6 +373,12 @@ def controller_state_snapshot(
         "outward_saturated_joint_count": copied(
             diagnostics.get("outward_saturated_joint_count")
         ),
+        "target_saturated_joint_count": copied(
+            diagnostics.get("target_saturated_joint_count")
+        ),
+        "joint_limit_active_set_iterations": copied(
+            diagnostics.get("joint_limit_active_set_iterations")
+        ),
     }
 
 
@@ -383,13 +515,16 @@ def coupled_dls_step(
     nullspace_gain: float,
     joint_limit_margin_rad: float,
     position_headroom: Any | None = None,
+    target_saturation_active: Any | None = None,
     return_diagnostics: bool = False,
 ):
-    """Solve coupled DLS with nullspace posture and one shared safety scale.
+    """Solve coupled DLS with reduced-J active sets and bounded free scaling.
 
-    Outward components at saturated joints are removed first.  The remaining
-    feasible components retain one shared direction under step, effort, and
-    joint-limit bounds.
+    Joints whose candidate motion points out of a saturated limit are removed
+    monotonically.  The primary and exact-nullspace terms are then recomputed
+    on the remaining Jacobian columns before step and effort scaling.  An
+    opt-in target-saturation mode holds position-bound joints at their safe
+    boundary and rescales only the remaining free-joint direction.
     """
 
     torch_input = hasattr(current, "detach")
@@ -408,6 +543,17 @@ def coupled_dls_step(
     if jacobian_np.ndim != 3 or jacobian_np.shape[1:] != (TASK_DOF, CONTROLLED_DOF):
         raise ValueError("jacobian must have shape B x 12 x 20")
     batch = jacobian_np.shape[0]
+    if target_saturation_active is None:
+        target_saturation_np = np.zeros(batch, dtype=bool)
+    else:
+        target_saturation_np = as_numpy(target_saturation_active)
+        if target_saturation_np.ndim == 0:
+            target_saturation_np = np.full(
+                batch, bool(target_saturation_np), dtype=bool
+            )
+        if target_saturation_np.shape != (batch,):
+            raise ValueError("target saturation mode must have one value per environment")
+        target_saturation_np = target_saturation_np.astype(bool, copy=False)
     expected = (batch, CONTROLLED_DOF)
     if twist_np.shape != (batch, TASK_DOF):
         raise ValueError("twist must have shape B x 12")
@@ -419,6 +565,8 @@ def coupled_dls_step(
     if headroom_np is not None:
         if headroom_np.shape != expected:
             raise ValueError("position_headroom must have shape B x 20")
+        if np.any(headroom_np < 0):
+            raise RuntimeError("position headroom cannot be negative")
         values += (headroom_np,)
     if any(not np.isfinite(value).all() for value in values):
         raise RuntimeError("coupled DLS inputs must be finite")
@@ -439,53 +587,149 @@ def coupled_dls_step(
         )
     recovery_active = np.any(overshoot > overshoot_epsilon, axis=1)
 
-    task_identity = np.broadcast_to(
-        np.eye(TASK_DOF, dtype=jacobian_np.dtype),
-        (batch, TASK_DOF, TASK_DOF),
-    )
-    lhs = jacobian_np @ np.swapaxes(jacobian_np, 1, 2) + damping**2 * task_identity
-    jacobian_inverse = np.swapaxes(jacobian_np, 1, 2) @ np.linalg.solve(lhs, task_identity)
-    primary = (jacobian_inverse @ twist_np[:, :, None])[:, :, 0]
-    left_vectors, singular_values, right_vectors_t = np.linalg.svd(
-        jacobian_np, full_matrices=False
-    )
-    singular_tolerance = (
-        np.finfo(jacobian_np.dtype).eps
-        * max(TASK_DOF, CONTROLLED_DOF)
-        * singular_values[:, :1]
-    )
-    inverse_singular_values = np.divide(
-        1.0,
-        singular_values,
-        out=np.zeros_like(singular_values),
-        where=singular_values > singular_tolerance,
-    )
-    exact_jacobian_inverse = np.swapaxes(right_vectors_t, 1, 2) @ (
-        inverse_singular_values[:, :, None] * np.swapaxes(left_vectors, 1, 2)
-    )
-    joint_identity = np.broadcast_to(
-        np.eye(CONTROLLED_DOF, dtype=jacobian_np.dtype),
-        (batch, CONTROLLED_DOF, CONTROLLED_DOF),
-    )
-    projector = joint_identity - exact_jacobian_inverse @ jacobian_np
-    nullspace = (
-        projector @ (nullspace_gain * (preferred_np - current_np))[:, :, None]
-    )[:, :, 0]
-    unscaled = primary + nullspace
-
     lower_safe = lower + joint_limit_margin_rad
     upper_safe = upper - joint_limit_margin_rad
-    outward_saturated = ((unscaled < 0) & (current_np <= lower_safe)) | (
-        (unscaled > 0) & (current_np >= upper_safe)
-    )
-    constrained = np.where(outward_saturated, 0.0, unscaled)
+    if np.any(lower_safe >= upper_safe):
+        raise ValueError("joint-limit margin leaves no valid position range")
+    task_identity = np.eye(TASK_DOF, dtype=jacobian_np.dtype)
+    singular_values = np.linalg.svd(jacobian_np, compute_uv=False)
+    unscaled = np.zeros_like(current_np)
+    fixed_deltas = np.zeros_like(current_np)
+    fixed_masks = np.zeros_like(current_np, dtype=bool)
+    outward_saturated = np.zeros_like(current_np, dtype=bool)
+    target_saturated = np.zeros_like(current_np, dtype=bool)
+    active_set_iterations = np.zeros(batch, dtype=np.int64)
+
+    def reduced_candidate(
+        env_index: int,
+        fixed: np.ndarray,
+        fixed_delta: np.ndarray,
+    ) -> np.ndarray:
+        candidate = np.zeros(CONTROLLED_DOF, dtype=current_np.dtype)
+        free = np.flatnonzero(~fixed)
+        if free.size == 0:
+            return candidate
+        reduced_jacobian = jacobian_np[env_index][:, free]
+        residual_twist = twist_np[env_index].copy()
+        if np.any(fixed):
+            residual_twist -= (
+                jacobian_np[env_index][:, fixed] @ fixed_delta[fixed]
+            )
+        lhs = (
+            reduced_jacobian @ reduced_jacobian.T
+            + damping**2 * task_identity
+        )
+        damped_inverse = reduced_jacobian.T @ np.linalg.solve(lhs, task_identity)
+        primary = damped_inverse @ residual_twist
+        left_vectors, reduced_singular_values, right_vectors_t = np.linalg.svd(
+            reduced_jacobian, full_matrices=False
+        )
+        singular_tolerance = (
+            np.finfo(jacobian_np.dtype).eps
+            * max(TASK_DOF, free.size)
+            * reduced_singular_values[:1]
+        )
+        inverse_singular_values = np.divide(
+            1.0,
+            reduced_singular_values,
+            out=np.zeros_like(reduced_singular_values),
+            where=reduced_singular_values > singular_tolerance,
+        )
+        exact_inverse = right_vectors_t.T @ (
+            inverse_singular_values[:, None] * left_vectors.T
+        )
+        projector = (
+            np.eye(free.size, dtype=jacobian_np.dtype)
+            - exact_inverse @ reduced_jacobian
+        )
+        posture_error = preferred_np[env_index, free] - current_np[env_index, free]
+        candidate[free] = primary + projector @ (nullspace_gain * posture_error)
+        return candidate
+
+    for env_index in range(batch):
+        fixed = np.zeros(CONTROLLED_DOF, dtype=bool)
+        fixed_delta = np.zeros(CONTROLLED_DOF, dtype=current_np.dtype)
+        motion_cap = np.full(CONTROLLED_DOF, max_joint_delta_rad, dtype=current_np.dtype)
+        if headroom_np is not None:
+            motion_cap = np.minimum(motion_cap, headroom_np[env_index])
+        for _ in range(CONTROLLED_DOF):
+            candidate = reduced_candidate(env_index, fixed, fixed_delta)
+            outward = (
+                (candidate < 0)
+                & (current_np[env_index] <= lower_safe[env_index])
+            ) | (
+                (candidate > 0)
+                & (current_np[env_index] >= upper_safe[env_index])
+            )
+            newly_outward = outward & ~fixed
+            if np.any(newly_outward):
+                fixed |= newly_outward
+                outward_saturated[env_index] |= newly_outward
+                active_set_iterations[env_index] += 1
+                continue
+
+            if target_saturation_np[env_index]:
+                positive_room = np.maximum(
+                    upper_safe[env_index] - current_np[env_index], 0.0
+                )
+                negative_room = np.maximum(
+                    current_np[env_index] - lower_safe[env_index], 0.0
+                )
+                directional_room = np.where(
+                    candidate >= 0, positive_room, negative_room
+                )
+                allowed = np.minimum(motion_cap, directional_room)
+                magnitude = np.abs(candidate)
+                epsilon = np.finfo(candidate.dtype).eps
+                ratio = np.divide(
+                    allowed,
+                    np.maximum(magnitude, epsilon),
+                    out=np.full_like(allowed, np.inf),
+                    where=(~fixed) & (magnitude > epsilon),
+                )
+                free_ratio = ratio[~fixed]
+                limiting_ratio = min(
+                    1.0,
+                    float(np.min(free_ratio)) if free_ratio.size else 1.0,
+                )
+                ratio_tolerance = max(epsilon * 64.0, 1.0e-9)
+                position_limited = directional_room <= (
+                    motion_cap + ratio_tolerance
+                )
+                newly_target_saturated = (
+                    ~fixed
+                    & position_limited
+                    & (magnitude > epsilon)
+                    & (ratio <= limiting_ratio + ratio_tolerance)
+                    & (limiting_ratio < 1.0)
+                )
+                if np.any(newly_target_saturated):
+                    boundary_delta = np.copysign(
+                        directional_room, candidate
+                    )
+                    fixed_delta[newly_target_saturated] = boundary_delta[
+                        newly_target_saturated
+                    ]
+                    fixed |= newly_target_saturated
+                    target_saturated[env_index] |= newly_target_saturated
+                    active_set_iterations[env_index] += 1
+                    continue
+
+            unscaled[env_index] = candidate
+            break
+        else:
+            if not np.all(fixed):
+                raise RuntimeError("joint-limit active set did not converge")
+            unscaled[env_index] = 0.0
+        fixed_deltas[env_index] = fixed_delta
+        fixed_masks[env_index] = fixed
+
+    constrained = unscaled
     positive_room = np.maximum(upper_safe - current_np, 0.0)
     negative_room = np.maximum(current_np - lower_safe, 0.0)
     directional_room = np.where(constrained >= 0, positive_room, negative_room)
     allowed = np.minimum(np.full_like(constrained, max_joint_delta_rad), directional_room)
     if headroom_np is not None:
-        if np.any(headroom_np < 0):
-            raise RuntimeError("position headroom cannot be negative")
         allowed = np.minimum(allowed, headroom_np)
     magnitude = np.abs(constrained)
     epsilon = np.finfo(constrained.dtype).eps
@@ -495,11 +739,12 @@ def coupled_dls_step(
         out=np.full_like(allowed, np.inf),
         where=magnitude > epsilon,
     )
+    ratio[fixed_masks] = np.inf
     scale = np.minimum(
         np.ones((batch, 1), dtype=unscaled.dtype),
         np.min(ratio, axis=1, keepdims=True),
     )
-    delta_np = constrained * scale
+    delta_np = fixed_deltas + constrained * scale
     if not np.isfinite(delta_np).all():
         raise RuntimeError("coupled DLS produced a non-finite joint step")
     diagnostics = {
@@ -515,6 +760,10 @@ def coupled_dls_step(
         "outward_saturated_joint_count": np.count_nonzero(
             outward_saturated, axis=1
         ),
+        "target_saturated_joint_count": np.count_nonzero(
+            target_saturated, axis=1
+        ),
+        "joint_limit_active_set_iterations": active_set_iterations,
     }
     if torch_input:
         import torch
@@ -555,6 +804,16 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 self._left_arm_joint_ids,
                 self._right_arm_joint_ids,
             )
+            torso_1_ids, torso_1_names = self.robot.find_joints(
+                "torso_1", preserve_order=True
+            )
+            if (
+                torso_1_names != ["torso_1"]
+                or torso_1_ids != [
+                    self._height_controlled_joint_ids[TORSO_1_CONTROLLED_INDEX]
+                ]
+            ):
+                raise RuntimeError("controlled joint index 1 must be exactly torso_1")
             self._height_preferred_posture = None
             self._height_clearance_posture_reached = torch.zeros(
                 self.num_envs, dtype=torch.bool, device=self.device
@@ -683,7 +942,7 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 joint_ids,
             )
             current = self.robot.data.joint_pos[:, joint_ids]
-            limits = self.robot.data.soft_joint_pos_limits[:, joint_ids]
+            physical_limits = self.robot.data.soft_joint_pos_limits[:, joint_ids]
             stiffness = self.robot.data.joint_stiffness[:, joint_ids]
             effort_limits = self.robot.data.joint_effort_limits[:, joint_ids]
             gravity = self.robot.root_physx_view.get_gravity_compensation_forces()[:, joint_ids]
@@ -696,6 +955,12 @@ def make_height_controller_env_type(base_cls: type) -> type:
             ):
                 raise RuntimeError("coupled control requires finite positive drive limits")
             config = self._height_controller_config
+            gravity_position_bias = gravity / stiffness
+            limits = workspace_raw_reference_joint_limits(
+                physical_limits,
+                config.workspace_torso_1_upper_rad,
+                gravity_position_bias,
+            )
             headroom = ((effort_limits - gravity.abs()).clamp_min(0.0) / stiffness).clamp(
                 max=config.max_joint_delta_rad
             )
@@ -710,6 +975,9 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 nullspace_gain=config.nullspace_gain,
                 joint_limit_margin_rad=config.joint_limit_margin_rad,
                 position_headroom=headroom,
+                target_saturation_active=(
+                    self._phase == int(AssemblyPhase.ALIGN)
+                ),
                 return_diagnostics=True,
             )
             self._height_last_coupled_diagnostics = diagnostics
@@ -725,7 +993,7 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 "jacobian": jacobian.clone(),
                 "commanded_joint_delta": (targets - current).clone(),
                 "gravity_torque": gravity.clone(),
-                "gravity_position_bias": (gravity / stiffness).clone(),
+                "gravity_position_bias": gravity_position_bias.clone(),
                 "joint_current_before": current.clone(),
                 "ee_position_before": self.robot.data.body_pos_w[:, ee_body_ids].clone(),
                 "ee_quaternion_before": self.robot.data.body_quat_w[:, ee_body_ids].clone(),
@@ -737,6 +1005,21 @@ def make_height_controller_env_type(base_cls: type) -> type:
             if hasattr(self, "_pregrasp_servo_targets"):
                 arm_targets = targets[:, 6:].reshape(self.num_envs, 2, 7)
                 self._pregrasp_servo_targets[active] = arm_targets[active]
+
+        def _apply_action(self) -> None:
+            super()._apply_action()
+            cap = self._height_controller_config.workspace_torso_1_upper_rad
+            if cap is None:
+                return
+            joint_ids = self._height_controlled_joint_ids
+            applied = workspace_applied_joint_targets(
+                self.robot.data.joint_pos_target[:, joint_ids], cap
+            )
+            torso_1_id = joint_ids[TORSO_1_CONTROLLED_INDEX]
+            self.robot.set_joint_position_target(
+                applied[:, [TORSO_1_CONTROLLED_INDEX]],
+                joint_ids=[torso_1_id],
+            )
 
         def _get_dones(self):
             terminated, truncated = super()._get_dones()
@@ -810,11 +1093,31 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 "passive_cross_hand_collision_monitor": True,
                 "damping": config.damping,
                 "max_joint_delta_rad": config.max_joint_delta_rad,
+                "workspace_torso_1_upper_rad": (
+                    config.workspace_torso_1_upper_rad
+                ),
+                "workspace_constraint_semantics": (
+                    "positive_gravity_bias_reserved_raw_limit_and_final_drive_cap_"
+                    "physical_soft_limits_unchanged"
+                ),
+                "workspace_final_drive_cap_enabled": (
+                    config.workspace_torso_1_upper_rad is not None
+                ),
+                "workspace_positive_gravity_bias_reserved": (
+                    config.workspace_torso_1_upper_rad is not None
+                ),
                 "nullspace_gain": config.nullspace_gain,
                 "nullspace_projector": "svd_moore_penrose_task_nullspace",
                 "joint_limit_margin_rad": config.joint_limit_margin_rad,
                 "joint_limit_recovery": (
-                    "bounded_one_step_overshoot_with_outward_active_set"
+                    "bounded_one_step_overshoot_with_reduced_jacobian_active_set"
+                ),
+                "joint_limit_constraint_resolution": (
+                    "monotonic_reduced_jacobian_resolve_max_20_not_component_clip"
+                ),
+                "align_target_saturation_active_set": True,
+                "common_scale_semantics": (
+                    "boundary_hold_deltas_fixed_free_joint_direction_shared_scale"
                 ),
                 "desired_translation_source": (
                     "frozen_world_target_minus_robot_body_pos_w_after_rj45_orientation_gate"
@@ -840,6 +1143,7 @@ __all__ = [
     "CLEARANCE_POSTURE_TOLERANCE_RAD",
     "CONTROLLED_DOF",
     "TASK_DOF",
+    "TORSO_1_CONTROLLED_INDEX",
     "CoupledControllerConfig",
     "bounded_joint_targets",
     "bounded_posture_targets",
@@ -855,4 +1159,7 @@ __all__ = [
     "stack_bimanual_jacobian",
     "vertical_lift_mask",
     "vertical_only_twist",
+    "workspace_applied_joint_targets",
+    "workspace_constrained_joint_limits",
+    "workspace_raw_reference_joint_limits",
 ]

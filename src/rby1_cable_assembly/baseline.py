@@ -38,6 +38,8 @@ CONTROLLER_SNAPSHOT_FIELDS = (
     "terminal_mask", "timestamp_s", "phase", "phase_name_by_code",
     "object_order", "object_poses_world_wxyz", "ee_poses_world_wxyz",
     "revolute_joint_names", "revolute_joint_positions_rad",
+    "raw_joint_reference_rad", "applied_joint_position_target_rad",
+    "model_gravity_torque_nm",
     "gripper_joint_names", "gripper_positions_m", "grip_proven",
     "controller_grip_proven", "grip_live", "finger_contact_force_n",
     "finger_non_target_force_w",
