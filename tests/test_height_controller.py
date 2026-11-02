@@ -1060,7 +1060,7 @@ def test_height_case_derives_torso_1_workspace_upper_bound():
         "case",
         "train",
         (0.0, 0.0, 0.7),
-        (0.0, 0.0, 0.9),
+        (0.0, 0.0, 0.7),
         (0.0, 0.0, 1.0),
         0.1,
     )

@@ -324,6 +324,38 @@ def test_presentation_close_camera_tracks_assembly_height_without_changing_wide(
     assert close["focal_length_mm"] == pytest.approx(32.0)
 
 
+def test_tabletop_camera_keeps_floor_visible_and_close_tracks_new_assembly_xy():
+    wide = baseline.presentation_camera_pose("wide", (.55, .02, 1.02), tabletop_floor=True)
+    assert wide["lookat_world_m"][2] < .68
+    assert wide["eye_world_m"][1] < -.4095
+    close = baseline.presentation_camera_pose("close", (.55, .02, 1.02))
+    assert close["lookat_world_m"] == pytest.approx((.55, -.002, 1.02))
+
+
+def test_runtime_cable_configuration_uses_task_dimensions_and_anchor():
+    task = {"table": {"top_height_m": .75}, "height_runtime_overlay": {
+        "cable_model": {"link_count": 96, "total_length_m": 2., "radius_m": .004,
+                        "total_mass_kg": .06},
+        "plug_local_cable_anchor_m": [0, -.01637, .000915]}}
+    config, anchor = baseline.runtime_cable_configuration(task, "/World/envs/env_0")
+    assert config.link_count == 96
+    assert config.total_length_m == 2.
+    assert config.radius_m == .004
+    assert config.prim_path == "/World/envs/env_0/PhysicalCable"
+    assert anchor == (0, -.01637, .000915)
+
+
+def test_floor_contact_evidence_uses_filtered_force_and_physics_dt():
+    class ContactView:
+        def get_contact_force_matrix(self, dt):
+            assert dt == 1 / 240
+            return np.asarray([[[0., 0., .1]], [[0., 0., 0.]], [[0., 0., .2]]])
+    result = baseline.floor_contact_measurement(ContactView(), 1 / 240)
+    assert result["floor_contact_link_count"] == 2
+    assert result["floor_contact_total_normal_force_n"] == pytest.approx(.3)
+    assert result["floor_contact_source"] == "physx_ground_filtered_normal_forces"
+
+
 def test_runtime_camera_applies_each_view_focal_length():
     from pxr import Gf
 

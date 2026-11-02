@@ -4,9 +4,9 @@
 
 서로 떨어진 공급 위치의 플러그와 어댑터를 각각 한 손으로 집고, 양팔과 상체 자세를 조정해 공통 조립 위치에서 연결한다. 플러그 뒤에는 물리 케이블을 연결한다.
 
-높이 변화는 episode 사이에 적용한다. 한 episode 안에서는 공급대·조립 목표 높이가 고정된다. 작업 중 받침이 상승·하강하는 동적 표적 추종과 모바일 베이스 주행은 별도 태스크다.
+높이 변화는 episode 사이에 적용한다. 한 episode 안에서는 공통 작업대와 조립 목표 높이가 고정된다. 작업 중 작업대가 상승·하강하는 동적 표적 추종과 모바일 베이스 주행은 별도 태스크다.
 
-`configs/task.json`의 좌표는 world Z-up, 길이는 m 단위다. 공급 좌표는 받침 상면을 뜻하며 물체 root나 그리퍼 목표 좌표가 아니다. 물체 CAD·픽업 받침 치수와 파지 frame으로 root·pregrasp 자세를 계산한 뒤 IK·충돌 검사를 통과해야 한다.
+`configs/task.json`의 좌표는 world Z-up, 길이는 m 단위다. 공급 좌표의 Z는 공통 작업대 상면을 뜻한다. 플러그와 어댑터 root 높이는 각 CAD collider의 최저점을 상면에 맞추고 0.1mm 초기 여유를 더해 계산한다. 이 위치와 pregrasp 자세는 IK·충돌 검사를 통과해야 한다.
 
 ## 제어 단계 설계
 
@@ -23,21 +23,21 @@
 
 이 표의 회수 이후 단계는 원래 설계한 순차 계약이다. 현재 구현은 PREGRASP에서 두 손이 함께 준비 자세와 수직 상승을 거쳐 공급 위치로 접근한다. 오른손 플러그를 먼저 든 상태에서 왼손 어댑터를 회수하는 순서는 아직 구현하지 않았다. 몸통 yaw만 바꾸고 양손 목표를 세계 좌표에 고정하면 팔이 회전을 상쇄할 수 있으므로, 운반에서는 상체와 양손 목표의 좌표계를 함께 설계한다.
 
-플러그 받침, 어댑터 rail, 케이블 tray와 가이드의 받침 9개는 작업대 경계에서 9mm 이상 안쪽에 있어야 한다. 작업대의 runtime local scale은 `(0.9, 0.65, 0.4)`이며, 공식 에셋 루트의 90도 회전을 반영한 world Y 경계는 ±0.4095m, world X 앞 경계는 0.377535m다. 케이블의 첫 6개 링크와 가이드는 -Y 방향으로 놓고 이후 자유단을 +X 방향 tray로 돌린다. 조립 위치에는 정적 지지 rail을 두지 않고, 왼손이 어댑터를 든 채 공중 목표를 유지한다. 기존 접촉 평가, 1N 금지 접촉과 25N hard limit은 그대로 사용한다.
+플러그와 어댑터는 Seattle Lab Table의 같은 상면에 놓는다. 작업대 collider는 바닥 Z=0에 맞추고 선택한 상면 높이 0.68m, 0.75m, 0.82m에 따라 세로 scale을 계산한다. 플러그 받침, 어댑터 rail, 케이블 tray와 가이드는 만들지 않는다. 조립 위치에도 정적 지지물을 두지 않으며 왼손이 어댑터를 든 채 공중 목표를 유지한다. 기존 접촉 평가, 1N 금지 접촉과 25N hard limit은 그대로 사용한다.
 
 결합 DLS는 바깥쪽 관절 한계에 걸린 축을 경계에 유지하고 남은 축의 reduced Jacobian으로 목표를 다시 푼다. 수직 상승 진입 시점의 양쪽 손목 XY와 quaternion은 latch한다. Z 목표는 측정한 플러그·어댑터 pose에서 손목 안전 높이를 계산해 매 step 갱신하므로 fixed safe Z나 XYZ 전체 latch가 아니다. gate를 벗어나거나 reset하면 pose latch를 푼다. raw 목표 포화 boundary-hold active-set은 측정 clearance에 도달한 후 결합 제어가 활성화된 PREGRASP·CLOSE·CHECK_LIFT·ALIGN에 같은 방식으로 적용한다. 초기 clearance 자세 이동과 INSERT·ABORT는 제외한다. 양손의 선형 오차 성분이 모두 0.002m 미만이고 각도 오차 성분이 모두 0.01rad 미만이면 nullspace 움직임을 끈다. 이 구간의 bounded persistent raw reference는 자유 축의 DLS primary 변화량만 gain 0.25로 누적하고 포화 축은 제외한다. phase·retry·gate 상태가 바뀌면 reference를 다시 초기화하며, 물리 한계·중력 보정 후 여유 범위·기존 0.005rad step 안에서 clamp한다. 모든 제어축의 raw 범위는 물리 관절 한계와 중력 보정 후 범위의 교집합이며, runtime report에는 실제 20개 관절 이름과 물리 한계를 남긴다. `torso_1`의 0.94rad 상한은 제어기 내부 작업공간 제한이며 최종 drive target에도 적용한다. INSERT에서는 양팔 14축의 raw command와 저장 reference를 각각 clamp한다. 허용 범위는 측정 각도에서 `min(남은 effort headroom, 0.005rad)`만큼 떨어진 구간과 중력 보정을 예약한 물리 범위의 교집합이다. 0.005rad는 실제 속도 제한이 아니라 현재 측정 각도와 raw 목표 사이의 최대 오프셋이다. 기존 PhysX drive gain·속도·timeout과 평가 기준은 바꾸지 않는다. 0.94rad는 `torso_0`을 ±0.25rad로 가정하고 `link_torso_1` 캡슐과 작업대 AABB만 계산해 정한 시뮬레이션 값이다. 실물 관절 한계나 전체 링크의 충돌 회피를 보장하지 않는다.
 
 ## 케이블 물리
 
-- 캡슐 강체 24개와 수동 구면 관절 24개로 구성한다. 플러그 연결 관절 1개와 링크 사이 관절 23개다.
-- 총 길이 0.35m, 반지름 0.0024m, 총 질량 0.0105kg은 시뮬레이션 가정이다.
+- 캡슐 강체 96개와 수동 구면 관절 96개로 구성한다. 플러그 연결 관절 1개와 링크 사이 관절 95개다.
+- 총 길이 2m, 반지름 0.004m, 총 질량 0.06kg은 시뮬레이션 가정이다.
 - 인접 링크 사이 충돌은 끄고, 비인접 링크·외부 물체 충돌은 모델에 둔다. 실제 scene의 필터가 이를 유지하는지는 통합 시험에서 확인한다.
 - 마지막 링크는 세계 좌표에 고정하지 않는다. 케이블 전체가 따라오는 자유단 조건이다.
 - 굽힘 강성과 비틀림을 보정한 실물 Ethernet 케이블 모델은 아니다.
 - USD authoring은 첫 simulation reset 전에 수행한다. tensor view는 그 이후 bind하며 경로 순서를 검사한다.
 - 로봇 운전 중 물체 pose·velocity를 덮어써 성공 상태를 만들지 않는다.
 
-명목 높이는 기존 평면 초기 배치를 쓴다. 높이 case는 플러그 뒤 첫 6개 링크를 -Y로 곧게 배치한 뒤 +X 방향으로 전환해 자유단을 측면 tray에 놓는다. tray는 초기 배치만 지지하며 케이블을 구속하지 않는다. 플러그 attachment, 받침, tray와 관절 anchor 오차는 runtime report에 남긴다.
+초기 케이블은 플러그에서 -Y 방향으로 나온 뒤 작업대 위에 여유 길이를 두고, 작업대 모서리 아래로 내려가 바닥에 닿는다. 마지막 구간은 바닥 위로 이어지며 세계 좌표에 고정하지 않는다. CPU 검사는 링크 길이, 작업대 경계, 바닥 접촉 꼬리 형상을 확인한다. 중력 아래 접촉 유지와 실제 접촉력은 Isaac GPU 실행에서 확인한다. 플러그 attachment와 관절 anchor 오차는 runtime report에 남긴다.
 
 ## 기준 제어와 선택적 강화학습
 
@@ -75,17 +75,21 @@ A/B 힘 전달 성공, 전체 태스크 성공, PPO 개선은 별개의 주장�
 
 ## 영상 기록 계약
 
-`--video-presentation`은 `--record-video`와 함께 쓰는 선택 기능이다. 해상도를 생략하면 기본 1920×1080의 +X 정면 전체 구도로 시작하며, ALIGN 또는 INSERT에서 양손 파지, 두 물체 사이 거리, 조립 목표까지의 거리가 3회 연속 조건을 만족하면 가까운 구도로 바꾼다. 거리가 다시 벌어지거나 ABORT에 들어가면 전체 구도로 돌아간다. 카메라 전환은 측정 snapshot만 읽고 제어·물리·성공 판정을 바꾸지 않는다.
+`--video-presentation`은 `--record-video`와 함께 쓰는 선택 기능이다. 해상도를 생략하면 기본 1920×1080의 작업대·바닥을 함께 보는 -Y 사선 전체 구도로 시작하며, ALIGN 또는 INSERT에서 양손 파지, 두 물체 사이 거리, 조립 목표까지의 거리가 3회 연속 조건을 만족하면 가까운 구도로 바꾼다. 거리가 다시 벌어지거나 ABORT에 들어가면 전체 구도로 돌아간다. 카메라 전환은 측정 snapshot만 읽고 제어·물리·성공 판정을 바꾸지 않는다.
 
 바닥은 무광 slate 시각 재질을 사용한다. collider, purpose, physics material binding은 적용 전후 지문을 대조하며 달라지면 실행을 중단한다. 종료 프레임은 `_get_dones`에서 만든 terminal snapshot을 자동 reset 전에 기록한다. o 실행의 960×540 영상에서 slate 바닥, 한 차례 close 전환과 3,600 step의 종료 프레임을 확인했다. 기존 close 구도는 연결부가 손과 몸통에 가려졌다. r 실행에서 기본 1920×1080 출력과 낮은 close 구도·32mm 렌즈의 render-only 감사 이미지를 확인했다. r은 PREGRASP에서 종료돼 영상 중 close 전환과 연결부 가림 해소는 검증하지 못했다.
 
 ## 현재 검증 범위
 
-명목 paired 실행은 같은 초기 물체 자세, seed 20261026, 잔차 입력 0을 사용했다. 케이블 없는 조건은 1,347 step에서 독립 성공 판정을 받았고, 물리 케이블 조건은 1,490 step에서 금지 접촉으로 실패했다. 물리 케이블 조건에서는 플러그가 받침에서 떨어지고 오른손 두 번째 손가락에 약 4.485N의 비표적 접촉이 기록됐다. 이 한 쌍은 원인 후보를 좁히는 자료이며 완료율이나 케이블 효과의 통계가 아니다.
+현재 기본 설정은 공통 작업대 높이 3개와 조립 목표 높이 3개를 조합한 9개 case다. train 5개·dev 2개·eval 2개로 나뉜다. 별도 받침이 없는 장면, 96개 링크의 동일 간격, 2m 케이블의 작업대 위 여유 구간과 바닥 접촉 꼬리는 CPU 기하·USD 검사에서 통과했다. 기존 Brev 장비가 시작 후 FAILURE·UNHEALTHY 상태가 되어 이 장면의 Isaac GPU 실행과 렌더는 수행하지 못했다. 중력 아래 바닥 접촉, 플러그 리프트 후 접촉 유지, 전체 태스크 결과는 아직 확인하지 못했다.
+
+### 이전 받침대·0.35m 케이블 장면 기록
+
+아래 실행은 모두 별도 받침과 0.35m 케이블을 사용한 이전 장면의 기록이다. 현재 공통 작업대·2m 케이블 장면의 결과로 사용하지 않는다. 명목 paired 실행은 같은 초기 물체 자세, seed 20261026, 잔차 입력 0을 사용했다. 케이블 없는 조건은 1,347 step에서 독립 성공 판정을 받았고, 물리 케이블 조건은 1,490 step에서 금지 접촉으로 실패했다. 물리 케이블 조건에서는 플러그가 받침에서 떨어지고 오른손 두 번째 손가락에 약 4.485N의 비표적 접촉이 기록됐다. 이 한 쌍은 원인 후보를 좁히는 자료이며 완료율이나 케이블 효과의 통계가 아니다.
 
 단일 높이 case에서 20자유도 제어, 높이별 scene, 물리 케이블과 telemetry 경로를 Isaac 런타임으로 실행했다. 양손은 공급 위치 위까지 접근했지만 `link_torso_1`의 금지 접촉으로 종료돼 회수·운반·삽입에는 이르지 못했다. 종료 자세를 공식 RB-Y1의 `torso_0/1` FK와 `link_torso_1` 캡슐 형상으로 재현한 계산에서는 작업대와 21.8mm가 떨어져 있었고, 당시 중앙 조립 rail과의 표면 간격은 약 -1.7nm였다.
 
-현재 장면은 중앙 조립 rail을 없애고 공중 조립 목표를 사용한다. 측정 관절 자세 도달, 수직 상승, 공급 위치 접근으로 나눈 흐름은 GPU에서 실행됐지만 `link_torso_1`과 작업대의 금지 접촉으로 끝났다. 이 종료 자세와 기록된 관절 범위를 바탕으로 한 조건부 FK sweep에서는 `torso_1` 0.94rad에서 최소 10.636mm의 캡슐·작업대 여유가 계산됐다. 계산 범위는 `torso_0/1`, `link_torso_1` 캡슐과 작업대 AABB뿐이며 전체 충돌 회피 증거가 아니다.
+그다음 구버전 장면은 중앙 조립 rail을 없애고 공중 조립 목표를 사용했다. 측정 관절 자세 도달, 수직 상승, 공급 위치 접근으로 나눈 흐름은 GPU에서 실행됐지만 `link_torso_1`과 작업대의 금지 접촉으로 끝났다. 이 종료 자세와 기록된 관절 범위를 바탕으로 한 조건부 FK sweep에서는 `torso_1` 0.94rad에서 최소 10.636mm의 캡슐·작업대 여유가 계산됐다. 계산 범위는 `torso_0/1`, `link_torso_1` 캡슐과 작업대 AABB뿐이며 전체 충돌 회피 증거가 아니다.
 
 최종 drive cap, 양의 중력 보정 예약과 reduced Jacobian active-set은 GPU에서 실행됐다. 첫 실행은 오른손 손가락과 케이블 가이드가 닿아 파지 증거를 남기지 못했다. 공식 손가락 충돌 메시와 가이드 형상의 교차를 재현한 뒤, 첫 6개 링크를 -Y로 곧게 빼도록 장면을 고쳤다. 다음 실행에서는 양손 접촉·리프트와 `grasp_both=true`가 확인됐고 금지 접촉 peak는 0N이었다. 다만 ALIGN을 15초씩 세 차례 시도한 뒤 retry limit으로 끝나 정렬과 삽입은 성공하지 못했다.
 
@@ -95,4 +99,4 @@ raw 목표가 포화된 축을 경계에 유지하는 제어는 ALIGN까지 진�
 
 bounded persistent raw reference를 적용한 o 실행은 3,600 step과 약 120.0초 동안 양손 파지와 금지 접촉 peak 0N을 유지해 INSERT에 들어갔지만 episode timeout으로 종료됐다. 영상 timeline은 마지막 프레임 hold를 포함해 120.0333초다. 종료 깊이는 0.00262367m였고 독립 평가는 valid=true, success=false였다. 이 한 실행으로 변경 항목의 인과 효과를 판단하지 않는다.
 
-현재 commit `c243f12`의 제어기는 측정 clearance 이후 PREGRASP·CLOSE·CHECK_LIFT·ALIGN의 모든 결합 제어 row에 boundary-hold active-set을 적용한다. s의 원본 runner 판정은 `latched target drifted` assertion으로 invalid이며 이 판정은 보존한다. 사후 독립 검토는 child report의 2,101 step `pregrasp_timeout`을 valid failure로 분리했고, runner가 매 step 다시 계산하는 Z를 XYZ latch 표식으로 검사한 것을 false positive 원인으로 확인했다. 샘플된 수직 상승 구간에서 XY와 quaternion drift는 0이었고 동적 safe Z의 최대 변화는 약 1.19µm였다. 이 사후 검토는 s runner를 정상 완료로 바꾸지 않는다. 같은 높은 case의 t는 현재 제어기로 수직 상승을 통과해 상승 후 PREGRASP 접근을 진행했으나 70.0333초 안에 완료하지 못했다. 2,101 step의 `pregrasp_timeout`, valid=true, success=false로 종료됐고 INSERT에는 진입하지 않았다. q와 r·s·t는 제어기 버전과 판정 범위가 다르므로 합산 성공률을 계산하지 않는다. 27개 높이 조합도 실행 후보일 뿐 전체 검증 결과가 아니다.
+commit `c243f12`의 제어기는 측정 clearance 이후 PREGRASP·CLOSE·CHECK_LIFT·ALIGN의 모든 결합 제어 row에 boundary-hold active-set을 적용했다. s의 원본 runner 판정은 `latched target drifted` assertion으로 invalid이며 이 판정은 보존한다. 사후 독립 검토는 child report의 2,101 step `pregrasp_timeout`을 valid failure로 분리했고, runner가 매 step 다시 계산하는 Z를 XYZ latch 표식으로 검사한 것을 false positive 원인으로 확인했다. 샘플된 수직 상승 구간에서 XY와 quaternion drift는 0이었고 동적 safe Z의 최대 변화는 약 1.19µm였다. 이 사후 검토는 s runner를 정상 완료로 바꾸지 않는다. 같은 높은 case의 t는 해당 제어기로 수직 상승을 통과해 상승 후 PREGRASP 접근을 진행했으나 70.0333초 안에 완료하지 못했다. 2,101 step의 `pregrasp_timeout`, valid=true, success=false로 종료됐고 INSERT에는 진입하지 않았다. q와 r·s·t는 제어기 버전과 판정 범위가 다르므로 합산 성공률을 계산하지 않는다. 구버전 27개 조합도 실행 후보였을 뿐 전체 검증 결과가 아니다.

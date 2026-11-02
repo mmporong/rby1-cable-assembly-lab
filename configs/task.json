@@ -1,38 +1,33 @@
 {
-  "schema_version": 1,
-  "task_id": "rby1-height-cable-mating-v1",
+  "schema_version": 2,
+  "task_id": "rby1-tabletop-cable-mating-v2",
   "units": "SI",
   "parameter_status": "simulation_design_assumptions_not_measurements",
   "coordinate_frame": "world_z_up",
-  "height_change": "between_episodes_supports_stationary_during_episode",
+  "height_change": "between_episodes_common_table_height_stationary_during_episode",
   "base_mode": "fixed",
   "cable_tail": "free",
   "seed": 20261102,
   "sources": {
     "plug_xy_m": [
-      0.4,
+      0.55,
       -0.24
     ],
     "adapter_xy_m": [
-      0.4,
+      0.55,
       0.24
     ],
-    "plug_support_heights_m": [
+    "table_top_heights_m": [
       0.68,
       0.75,
       0.82
-    ],
-    "adapter_support_heights_m": [
-      0.72,
-      0.81,
-      0.9
     ],
     "minimum_xy_separation_m": 0.3,
     "pregrasp_clearance_m": 0.1
   },
   "assembly": {
     "xy_m": [
-      0.4,
+      0.55,
       0.0
     ],
     "heights_m": [
@@ -42,15 +37,15 @@
     ]
   },
   "split_counts": {
-    "train": 15,
-    "dev": 6,
-    "eval": 6
+    "train": 5,
+    "dev": 2,
+    "eval": 2
   },
   "cable_model": {
-    "link_count": 24,
-    "total_length_m": 0.35,
-    "radius_m": 0.0024,
-    "total_mass_kg": 0.0105
+    "link_count": 96,
+    "total_length_m": 2.0,
+    "radius_m": 0.004,
+    "total_mass_kg": 0.06
   },
   "controller_contract": {
     "pickup_transport_torso": "reference_controller",

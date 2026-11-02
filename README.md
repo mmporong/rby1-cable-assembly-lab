@@ -1,8 +1,10 @@
 # RB-Y1 Cable Assembly Lab
 
-높이가 다른 공급 위치에서 케이블이 붙은 플러그와 어댑터를 양손으로 회수하고, 상체 자세를 조정해 한곳으로 모아 연결하는 Isaac Sim 실험 프로젝트다.
+높이가 바뀌는 작업대에서 케이블이 붙은 플러그와 어댑터를 양손으로 회수하고, 상체 자세를 조정해 한곳으로 모아 연결하는 Isaac Sim 실험 프로젝트다.
 
-물리 케이블의 Isaac 힘 전달 A/B 검사, 공식 에셋을 사용한 RTX 장면 미리보기, 명목 높이에서 케이블 유무를 맞춘 paired 실행까지 마쳤다. 같은 초기 물체 자세와 seed에서 케이블 없는 실행은 삽입에 성공했고, 물리 케이블 실행은 플러그가 받침에서 떨어진 뒤 금지 접촉으로 끝났다. 이 결과는 한 paired 조건의 관찰이며 성공률이나 케이블의 일반 효과를 뜻하지 않는다. 높이 변화 전체 태스크 검증은 남아 있다.
+현재 기본 장면은 플러그와 어댑터를 같은 작업대 상면에 놓고, 2m 케이블을 작업대 모서리 아래로 내려 자유단이 바닥에 닿게 구성한다. 별도 받침·레일·트레이·가이드는 사용하지 않는다. 케이블의 길이와 바닥 접촉 초기 형상은 CPU 기하 검사로 확인했으며, 기존 Brev 장비의 시작 실패로 새 장면의 Isaac GPU 실행과 렌더는 아직 확인하지 못했다.
+
+이전에 수행한 힘 전달 A/B 검사와 q/r/s/t 높이 실행은 받침대와 0.35m 케이블을 사용한 구버전 장면의 기록이다. 같은 초기 물체 자세와 seed를 쓴 명목 paired 실행에서 케이블 없는 조건은 삽입에 성공했고 물리 케이블 조건은 실패했지만, 이 결과를 현재 2m 케이블 장면의 성능으로 해석하지 않는다.
 
 ## 작업 구성
 
@@ -10,7 +12,7 @@
 
 위 순서는 원래 설계한 순차 회수 계획이다. 현재 높이 제어기의 첫 구현은 두 손이 같은 PREGRASP 흐름에서 동시에 접근하고 집는 방식이며, 오른손 플러그를 먼저 든 뒤 왼손 어댑터를 회수하는 순차 동작은 아직 구현하지 않았다.
 
-- 높이는 episode 시작 시 정하고, 작업 중 받침은 움직이지 않는다.
+- 작업대와 조립 목표 높이는 episode 시작 시 정하고 작업 중에는 움직이지 않는다.
 - 두 부품은 각각 동적 물체이며, 케이블 반대 끝은 고정하지 않는다.
 - 첫 버전은 고정 베이스다. 바퀴 주행은 이번 태스크에 포함하지 않는다.
 - 케이블은 강체 캡슐과 수동 구면 관절로 근사한다. 질량·접촉·힘 전달을 검사하며, 굽힘 강성·비틀림·실물 물성 보정은 포함하지 않는다.
@@ -28,9 +30,9 @@
 | `rby1-cable-plan` | 공급·조립 높이 조합 생성, seed 기반 train/dev/eval 분할, 설정 검사 |
 | `physical_cable` | 명시적인 plug 경로와 anchor를 받아 USD 세션 레이어에 물리 링크·관절 작성 |
 | `python -m rby1_cable_assembly.smoke` | Isaac 런타임에서 두 계 중 한 케이블 꼬리에만 힘을 가하는 A/B 결합 검사 |
-| `python -m rby1_cable_assembly.preview` | 공식 RB-Y1·NVIDIA 작업대·CAD 부품·물리 케이블을 합성하고 두 시점의 RTX PNG 저장 |
-| `python -m rby1_cable_assembly.baseline` | 기존 명목 높이에서 물리 케이블 유무를 선택해 단일 train seed로 실행 |
-| `python -m rby1_cable_assembly.height_baseline` | 선택한 높이 case에 20자유도 결합 제어, 높이별 받침, 물리 케이블과 telemetry를 조합해 실행 |
+| `python -m rby1_cable_assembly.preview` | 구버전 받침대·0.35m 케이블 장면의 RTX PNG 저장. 현재 기본 장면 미리보기에는 사용하지 않음 |
+| `python -m rby1_cable_assembly.baseline` | 구버전 명목 높이·0.35m 케이블 조건에서 케이블 유무를 선택해 실행 |
+| `python -m rby1_cable_assembly.height_baseline` | 선택한 공통 작업대 높이에 20자유도 결합 제어, 2m 물리 케이블과 telemetry를 조합해 실행 |
 | `pytest` | 설정·기하·USD 스키마·분할·CLI·deadline 계약 검사 |
 
 높이 manifest는 **실행 후보 목록**이다. 생성 성공은 IK·충돌·파지·조립 성공을 뜻하지 않는다. A/B smoke도 케이블의 힘 전달 검사이며 로봇 조립 시험이 아니다.
@@ -46,10 +48,10 @@ python3.11 -m venv .venv
 .venv/bin/python -m pytest -q
 .venv/bin/python -m rby1_cable_assembly \
   --config configs/task.json \
-  --output artifacts/layouts-v1.json
+  --output artifacts/layouts-v2.json
 ```
 
-기본 설정은 공급 위치 두 곳과 조립 목표에 각각 세 높이를 두어 27개 조합을 만든다. 이를 train 15개·dev 6개·eval 6개로 중복 없이 나눈다. 높이와 위치는 시뮬레이션 설계 가정이며 실제 RB-Y1의 도달 가능 범위로 승인된 값이 아니다. 기존 결과 파일은 덮어쓰지 않는다.
+기본 설정은 공통 작업대 높이 3개와 조립 목표 높이 3개를 조합해 9개 case를 만든다. train 5개·dev 2개·eval 2개로 중복 없이 나눈다. 높이와 위치는 시뮬레이션 설계 가정이며 실제 RB-Y1의 도달 가능 범위로 승인된 값이 아니다. 기존 결과 파일은 덮어쓰지 않는다.
 
 ## Isaac 힘 전달 검사
 
@@ -65,12 +67,12 @@ python -m rby1_cable_assembly.smoke \
 
 매 실행은 새 출력 디렉터리를 사용하며, 기존 디렉터리는 Isaac을 시작하기 전에 거부한다. `--deadline-utc`에는 시간대가 포함된 ISO 8601 시각을 줄 수 있다. 만료된 요청은 Isaac을 시작하기 전에 거부하며, 반복 계산 중에도 시각을 검사한다. 실행 결과는 `report.json`과 `samples.jsonl`에 기록한다. 성공은 종료 코드만으로 판정하지 않고, 새 실행의 `report.json`에서 `passed`와 `physics_coupling_verified_by_smoke`가 모두 `true`인지 확인한다. 보고서가 없으면 성공으로 취급하지 않는다.
 
-## 에셋과 장면 미리보기
+## 구버전 장면 미리보기
 
 - 로봇은 Rainbow Robotics의 공식 RB-Y1 USD와 원래 메시·재질을 재사용한다.
 - 작업대는 NVIDIA Isaac Sim 5.1의 Seattle Lab Table을 참조한다. 중첩된 메시와 활성 collider가 실제로 로딩됐는지 검사한다.
 - 기존 RJ45 플러그·소켓 CAD와 충돌 형상을 재사용하며, 충돌 검사 전용 형상은 화면에서 숨긴다.
-- 회색·파란색 높이별 받침과 주황색 물리 케이블을 두고, 두 방향의 전체 장면을 1920×1080으로 촬영한다.
+- 회색·파란색 높이별 받침과 0.35m 물리 케이블을 두고, 두 방향의 전체 장면을 1920×1080으로 촬영한다.
 
 ```bash
 cd "$HOME/rby1-cable-assembly-lab"
@@ -83,11 +85,11 @@ python -m rby1_cable_assembly.preview \
 
 `RBY1_FROZEN_SOURCE_ROOT`는 기존 프로젝트의 검증된 에셋 폴더를 가리켜야 한다. 필요한 상대경로와 SHA는 `src/rby1_cable_assembly/assets.py`에 고정했다. 원본을 수정하지 않고 새 USD 레이어에서 합성하며, 외부 에셋 바이너리는 저장소에 동봉하지 않는다. NVIDIA 에셋 로딩에는 네트워크 접근이 필요하다.
 
-미리보기는 물리 워밍업 후의 정지 장면이다. 파지·운반·삽입 제어를 실행한 영상이나 조립 성공 증거로 사용하지 않는다. `scene-report.json`에 원본 SHA, 로딩된 형상 수, 카메라, 렌더 SHA와 이 제한을 기록한다.
+이 명령은 구버전 받침대 장면만 만든다. 현재 기본 공통 작업대 장면은 `height_baseline`으로 실행한다. 미리보기는 물리 워밍업 후의 정지 장면이며 파지·운반·삽입 제어나 조립 성공의 증거가 아니다. `scene-report.json`에 원본 SHA, 로딩된 형상 수, 카메라, 렌더 SHA와 이 제한을 기록한다.
 
-작업대는 축소한 시뮬레이션 설계다. 원래 탁자 원점이 상면에 있으므로 높이·스케일을 새 레이어에 적용하고, 실제 로딩된 충돌 형상의 world bounds로 바닥·받침 배치를 확인한다.
+이 구버전 작업대는 축소한 시뮬레이션 설계다. 원래 탁자 원점이 상면에 있으므로 높이·스케일을 새 레이어에 적용하고, 로딩된 충돌 형상의 world bounds로 바닥·받침 배치를 확인한다.
 
-## 물리 케이블을 붙인 명목 기준 제어
+## 구버전 명목 기준 제어
 
 ```bash
 cd "$HOME/rby1-cable-assembly-lab"
@@ -97,11 +99,11 @@ python -m rby1_cable_assembly.baseline \
   --output-dir artifacts/nominal-baseline
 ```
 
-이 도구는 기존 `rj45-v1`의 기준 제어에 잔차 입력 0을 준다. 기본값은 물리 케이블이며 `--cable-mode none`으로 케이블 없는 대응 실행을 만들 수 있다. 명목 높이와 원래 train seed의 XY ±80µm reset 교란을 사용한다. 학습이나 체크포인트 로딩은 수행하지 않는다. 케이블 링크 복원은 episode reset에서만 수행하고, 종료 측정은 자동 reset 전에 보존한다.
+이 도구는 기존 `rj45-v1`의 기준 제어와 0.35m 케이블 장면에 잔차 입력 0을 준다. 기본값은 물리 케이블이며 `--cable-mode none`으로 케이블 없는 대응 실행을 만들 수 있다. 명목 높이와 원래 train seed의 XY ±80µm reset 교란을 사용한다. 학습이나 체크포인트 로딩은 수행하지 않는다. 케이블 링크 복원은 episode reset에서만 수행하고, 종료 측정은 자동 reset 전에 보존한다.
 
 검증한 paired 조건은 초기 물체 자세, seed 20261026, 잔차 입력 0이 같다. 케이블 없는 실행은 1,347 control step에서 독립 평가 valid=true, success=true로 끝났고 깊이는 0.0123298205m였다. 물리 케이블 실행은 1,490 step에서 valid=true, success=false와 금지 접촉으로 끝났다. 종료 시 오른손 두 번째 손가락의 비표적 접촉이 약 4.485N이었고, 플러그는 초기 받침에서 떨어져 있었다. 한 쌍의 결과만으로 실패 원인을 케이블 전체로 일반화하지 않는다.
 
-## 높이 case 실행 상태
+## 현재 공통 작업대 case 실행
 
 ```bash
 cd "$HOME/rby1-cable-assembly-lab"
@@ -109,20 +111,24 @@ export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
 python -m rby1_cable_assembly.height_baseline \
   --source-root "$RBY1_FROZEN_SOURCE_ROOT" \
   --layout-config configs/task.json \
-  --case-id height-ead66448086f5320 \
+  --case-id height-d21d92c7e9b84f96 \
   --output-dir artifacts/height-case
 ```
 
-현재 장면은 플러그 받침, 어댑터 rail, 케이블 tray와 가이드를 작업대 경계 안쪽에 둔다. 첫 6개 케이블 링크는 -Y로 곧게 놓고 자유단을 +X 방향 tray로 돌린다. 조립 위치는 정적 rail이 없는 공중 목표로, 왼손이 어댑터를 든 상태에서 연결하는 조건이다. 현재 구현은 두 손이 함께 접근·파지하며, 원래 계획한 오른손 플러그 회수 후 왼손 어댑터 회수 순서는 아직 구현하지 않았다.
+현재 장면은 플러그와 어댑터를 같은 Seattle Lab Table 상면에 놓는다. 물체 아래에는 별도 받침을 만들지 않는다. 지름 8mm, 길이 2m인 케이블은 작업대 위에 여유 길이를 둔 뒤 모서리 아래로 내려가며, 자유단 일부가 바닥에 놓인다. 초기 링크 간격, 작업대·바닥 높이, 바닥 접촉 꼬리 형상은 CPU 검사에서 통과했다. 중력 아래에서 접촉이 유지되는지와 로봇 동작 중 케이블이 어떻게 움직이는지는 Isaac GPU 실행으로 판정한다.
 
-게시용 기록은 선택 기능이다. 해상도를 생략하면 1920×1080으로 시작하고, ALIGN 또는 INSERT에서 파지·물체 위치 조건을 충족하면 가까운 구도로 바꾼다. 무광 slate 시각 재질만 적용하며 collider와 물리 재질은 보존한다. `q-demo-v2.mp4`는 q 실행의 실제 프레임만 사용한 실패 사례 편집본으로 독립 공개 검토를 통과했다. 연결부 확대는 같은 프레임을 crop한 것이며, 실패 종료와 파지 손실을 영상에 표시했다. 전체 삽입 성공 영상은 없다.
+현재 구현은 두 손이 함께 접근·파지한다. 오른손으로 플러그를 먼저 든 뒤 왼손으로 어댑터를 회수하는 순차 동작은 아직 구현하지 않았다. 조립 위치에는 정적 지지물을 두지 않으며, 왼손이 어댑터를 든 상태에서 연결한다.
 
-| 높이 조건 | case·제어기 | 확인한 동작 | 독립 평가 결과 |
+게시용 기록은 선택 기능이다. 해상도를 생략하면 1920×1080으로 시작하고, ALIGN 또는 INSERT에서 파지·물체 위치 조건을 충족하면 가까운 구도로 바꾼다. 무광 slate 시각 재질만 적용하며 collider와 물리 재질은 보존한다.
+
+아래 표와 `q-demo-v2.mp4`는 받침대·0.35m 케이블을 사용한 이전 장면의 기록이다. 현재 공통 작업대·2m 케이블 장면의 결과가 아니다. `q-demo-v2.mp4`는 q 실행의 실제 프레임만 사용한 실패 사례 편집본이며, 연결부 확대에는 같은 프레임의 crop을 썼다. 전체 삽입 성공 영상은 없다.
+
+| 이전 장면 높이 조건 | case·제어기 | 확인한 동작 | 독립 평가 결과 |
 |---|---|---|---|
 | 낮은 조건: 플러그 0.68m, 어댑터 0.72m, 조립 0.90m | `height-ead66448086f5320`, source135 | 접근→양손 파지·리프트→ALIGN→INSERT 진입 | 2,318 step, valid failure, `grasp_lost` |
 | 높은 조건: 플러그 0.82m, 어댑터 0.90m, 조립 1.02m | `height-a8d071a0cc5c902f`, source135 | 측정 clearance 도달 후 PREGRASP 수직 상승 진행 | 2,101 step, valid failure, `pregrasp_timeout` |
 
-표의 두 실행은 source135의 다른 높이 case 각 1건이며 성공률로 합산하지 않는다. s와 t는 제어기 버전과 판정 범위가 다르므로 q·r과 합치지 않는다. 27개 높이 조합은 train·dev·eval 실행 후보 목록이며, 27개 조건의 물리 실행이나 성공 검증을 뜻하지 않는다. 현재까지 정렬·삽입 성공으로 판단한 높이 case는 없다. 실행별 수치와 SHA, s runner 판정의 사후 분리 검토는 [출처 기록](docs/provenance.json)에 남겼다.
+표의 두 실행은 구버전 27개 후보 중 각 1건이며 성공률로 합산하지 않는다. s와 t는 제어기 버전과 판정 범위가 달라 q·r과 합치지 않는다. 현재 기본 설정의 9개 case는 아직 GPU 결과가 없으며, 정렬·삽입 성공으로 판정한 case도 없다. 실행별 수치와 SHA, s runner 판정의 사후 분리 검토는 [출처 기록](docs/provenance.json)에 남겼다.
 
 ## 이전 프로젝트와의 관계
 

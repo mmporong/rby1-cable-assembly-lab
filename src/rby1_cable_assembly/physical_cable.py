@@ -32,8 +32,8 @@ class PhysicalCableConfig:
     plug_prim_path: str = "/World/Plug"
 
     def __post_init__(self) -> None:
-        if self.link_count != 24:
-            raise ValueError("this physical cable prototype requires exactly 24 links")
+        if isinstance(self.link_count, bool) or not isinstance(self.link_count, int) or self.link_count <= 0:
+            raise ValueError("cable link count must be a positive integer")
         values = (self.total_length_m, self.radius_m, self.total_mass_kg, self.contact_offset_m)
         if not all(math.isfinite(v) and v > 0 for v in values):
             raise ValueError("cable dimensions, mass and contact offset must be positive and finite")
@@ -108,6 +108,92 @@ def straight_boundaries(
     return _validate_boundaries(anchor + distances * (direction / norm), config)
 
 
+def tabletop_floor_boundaries(
+    anchor: Sequence[float],
+    exit_direction: Sequence[float],
+    config: PhysicalCableConfig,
+    *,
+    table_bounds_min: Sequence[float],
+    table_bounds_max: Sequence[float],
+    floor_z_m: float = 0.0,
+) -> np.ndarray:
+    """Stage cable slack on a tabletop, down its -Y edge, and onto the floor."""
+    anchor = np.asarray(anchor, dtype=np.float64)
+    exit_direction = np.asarray(exit_direction, dtype=np.float64)
+    minimum = np.asarray(table_bounds_min, dtype=np.float64)
+    maximum = np.asarray(table_bounds_max, dtype=np.float64)
+    if any(value.shape != (3,) or not np.isfinite(value).all() for value in (anchor, exit_direction, minimum, maximum)):
+        raise ValueError("tabletop cable inputs must be finite three-vectors")
+    if not np.all(maximum > minimum):
+        raise ValueError("table bounds maximum must exceed minimum on every axis")
+    if not math.isfinite(floor_z_m) or floor_z_m < minimum[2] - 1.0e-9:
+        raise ValueError("floor height must be finite and no lower than the table bounds minimum")
+    norm = float(np.linalg.norm(exit_direction))
+    if norm <= 1.0e-12 or not np.allclose(exit_direction / norm, (0.0, -1.0, 0.0), atol=1.0e-8):
+        raise ValueError("tabletop cable staging requires the canonical -Y exit direction")
+
+    segment = config.segment_length_m
+    table_z = float(maximum[2])
+    contact_z = table_z + config.radius_m
+    floor_contact_z = floor_z_m + config.radius_m
+    if floor_contact_z >= contact_z:
+        raise ValueError("floor contact plane must be below the tabletop contact plane")
+    if not (minimum[0] + config.radius_m <= anchor[0] <= maximum[0] - config.radius_m
+            and minimum[1] + config.radius_m <= anchor[1] <= maximum[1] - config.radius_m):
+        raise ValueError("cable anchor must be inside the tabletop footprint")
+    if anchor[2] < contact_z - 1.0e-9 or anchor[2] > contact_z + segment:
+        raise ValueError("cable anchor must begin at the tabletop contact height")
+
+    vertical_drop = anchor[2] - floor_contact_z
+    vertical_links = max(1, math.ceil(vertical_drop / segment))
+    minimum_floor_links = math.ceil(0.30 / segment)
+    desired_table_links = round(min(0.80, config.total_length_m * 0.40) / segment)
+    maximum_table_links = config.link_count - vertical_links - minimum_floor_links
+    table_links = min(desired_table_links, maximum_table_links)
+    if table_links < 12:
+        raise ValueError("cable is too short to stage safely across the table, edge, and floor")
+
+    edge_clearance = config.radius_m + max(config.contact_offset_m, 0.001)
+    target_edge_y = float(minimum[1]) - edge_clearance
+    lane_links = max(2, math.ceil((2 * config.radius_m + 0.02) / segment))
+    second_lane_y = anchor[1] - 2 * lane_links * segment
+    edge_links = max(1, math.ceil((second_lane_y - target_edge_y) / segment))
+    lateral_links = table_links - edge_links - 2 * lane_links
+    if edge_links <= 0 or lateral_links < 4:
+        raise ValueError("tabletop footprint cannot hold the required cable slack")
+    outbound_links = math.ceil(lateral_links * 0.58)
+    return_links = lateral_links - outbound_links
+
+    outbound_x = anchor[0] + outbound_links * segment
+    return_x = outbound_x - return_links * segment
+    if (outbound_x > maximum[0] - config.radius_m
+            or return_x < minimum[0] + config.radius_m
+            or second_lane_y < minimum[1] + config.radius_m):
+        raise ValueError("tabletop footprint cannot hold the required cable slack")
+
+    directions = (
+        [(0.0, -1.0, 0.0)] * lane_links
+        + [(1.0, 0.0, 0.0)] * outbound_links
+        + [(0.0, -1.0, 0.0)] * lane_links
+        + [(-1.0, 0.0, 0.0)] * return_links
+        + [(0.0, -1.0, 0.0)] * edge_links
+    )
+    points = [anchor.copy()]
+    for direction in directions:
+        points.append(points[-1] + segment * np.asarray(direction))
+
+    # Share the exact height change across whole links.  Any residual chord
+    # length moves farther from the desk instead of entering its collider.
+    dz = vertical_drop / vertical_links
+    outward = math.sqrt(max(segment * segment - dz * dz, 0.0))
+    for _ in range(vertical_links):
+        points.append(points[-1] + np.asarray((0.0, -outward, -dz)))
+
+    while len(points) < config.link_count + 1:
+        points.append(points[-1] + np.asarray((0.0, -segment, 0.0)))
+    return _validate_boundaries(points, config)
+
+
 def _validate_boundaries(points: Sequence[Sequence[float]], config: PhysicalCableConfig) -> np.ndarray:
     result = np.asarray(points, dtype=np.float64)
     if result.shape != (config.link_count + 1, 3) or not np.isfinite(result).all():
@@ -157,7 +243,9 @@ def author_physical_cable(
     with Usd.EditContext(stage, stage.GetSessionLayer()):
         root = UsdGeom.Xform.Define(stage, config.prim_path).GetPrim()
         root.SetCustomDataByKey("cable:physics_modified", True)
-        root.SetCustomDataByKey("cable:model", "24_capsule_passive_spherical_joint_cable")
+        root.SetCustomDataByKey(
+            "cable:model", f"{config.link_count}_capsule_passive_spherical_joint_cable"
+        )
         material = UsdShade.Material.Define(stage, f"{config.prim_path}/PhysicsMaterial")
         physics_material = UsdPhysics.MaterialAPI.Apply(material.GetPrim())
         physics_material.CreateStaticFrictionAttr(config.static_friction)
@@ -173,7 +261,10 @@ def author_physical_cable(
             body_prim = body.GetPrim()
             UsdPhysics.RigidBodyAPI.Apply(body_prim)
             UsdPhysics.MassAPI.Apply(body_prim).CreateMassAttr(config.link_mass_kg)
+            body_prim.AddAppliedSchema("PhysxContactReportAPI")
+            body_prim.CreateAttribute("physxContactReport:threshold", Sdf.ValueTypeNames.Float).Set(0.0)
             body_prim.AddAppliedSchema("PhysxRigidBodyAPI")
+            body_prim.CreateAttribute("physxRigidBody:sleepThreshold", Sdf.ValueTypeNames.Float).Set(0.0)
             body_prim.CreateAttribute("physxRigidBody:solverPositionIterationCount", Sdf.ValueTypeNames.UInt).Set(config.solver_position_iterations)
             body_prim.CreateAttribute("physxRigidBody:solverVelocityIterationCount", Sdf.ValueTypeNames.UInt).Set(config.solver_velocity_iterations)
             capsule = UsdGeom.Capsule.Define(stage, f"{path}/Collider")
@@ -215,9 +306,10 @@ class PhysicalCableHandle:
         self._simulation_view = None
 
     def describe(self) -> dict[str, Any]:
-        return {"model": "24_capsule_passive_unlimited_spherical_joint_cable", "physics_coupling": True,
+        return {"model": f"{self.config.link_count}_capsule_passive_unlimited_spherical_joint_cable", "physics_coupling": True,
                 "physics_coupling_status": "authored_model_intent_unverified_until_smoke_passes",
-                "physics_modified": True, "simulation_assumptions": True, "link_count": 24, "joint_count": 24,
+                "physics_modified": True, "simulation_assumptions": True,
+                "link_count": self.config.link_count, "joint_count": self.config.link_count,
                 "total_length_m": self.config.total_length_m, "radius_m": self.config.radius_m,
                 "total_mass_kg": self.config.total_mass_kg, "link_mass_kg": self.config.link_mass_kg,
                 "plug_mass_kg": "unchanged", "plug_path": self.plug_path, "link_paths": self.link_paths,
@@ -243,9 +335,11 @@ class PhysicalCableHandle:
         assert_view_paths(self._view, expected)
         return self
 
-    def measure(self) -> dict[str, Any]:
+    def measure(self, floor_z_m: float = 0.0) -> dict[str, Any]:
         if self._view is None:
             raise RuntimeError("bind_simulation() must be called after the first simulation reset")
+        if not math.isfinite(floor_z_m):
+            raise ValueError("floor height must be finite")
         def array(value: Any) -> np.ndarray:
             if hasattr(value, "detach"): value = value.detach().cpu()
             return np.asarray(value)
@@ -263,10 +357,28 @@ class PhysicalCableHandle:
         plug_anchor = transforms[0, :3] + rotate_xyzw(transforms[0, 3:7], self.plug_local_anchor)
         lower = np.asarray([centers[i] + rotate_xyzw(transforms[i + 1, 3:7], np.asarray((0.0, -half, 0.0))) for i in range(self.config.link_count)])
         upper = np.asarray([centers[i] + rotate_xyzw(transforms[i + 1, 3:7], np.asarray((0.0, half, 0.0))) for i in range(self.config.link_count)])
+        axes = np.asarray([
+            rotate_xyzw(transforms[i + 1, 3:7], np.asarray((0.0, 1.0, 0.0)))
+            for i in range(self.config.link_count)
+        ])
+        lowest_z = (
+            centers[:, 2]
+            - np.abs(axes[:, 2]) * self.config.cylinder_height_m * 0.5
+            - self.config.radius_m
+        )
+        floor_gaps = lowest_z - floor_z_m
+        proximity_tolerance = self.config.contact_offset_m + 1.0e-5
+        floor_near = floor_gaps <= proximity_tolerance
         gaps = [float(np.linalg.norm(plug_anchor - lower[0]))]
         gaps.extend(float(np.linalg.norm(upper[i - 1] - lower[i])) for i in range(1, self.config.link_count))
         return {"finite": True, "body_count": int(transforms.shape[0]), "center_of_mass_m": np.average(centers, axis=0, weights=masses[1:].reshape(-1)).tolist(),
                 "polyline_center_length_m": float(np.linalg.norm(np.diff(centers, axis=0), axis=1).sum()),
                 "max_joint_anchor_gap_m": float(max(gaps)), "max_linear_speed_m_s": float(np.linalg.norm(velocities[:, :3], axis=1).max()),
                 "max_angular_speed_rad_s": float(np.linalg.norm(velocities[:, 3:], axis=1).max()),
-                "plug_plus_cable_mass_kg": float(masses.sum()), "cable_mass_kg": float(masses[1:].sum())}
+                "plug_plus_cable_mass_kg": float(masses.sum()), "cable_mass_kg": float(masses[1:].sum()),
+                "lowest_point_z_m": float(lowest_z.min()),
+                "floor_z_m": float(floor_z_m),
+                "minimum_floor_gap_m": float(floor_gaps.min()),
+                "floor_geometry_proximity_tolerance_m": float(proximity_tolerance),
+                "floor_geometry_contact_link_count": int(np.count_nonzero(floor_near)),
+                "floor_geometry_contact_link_indices": np.flatnonzero(floor_near).astype(int).tolist()}

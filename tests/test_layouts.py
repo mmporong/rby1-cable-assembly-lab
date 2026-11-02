@@ -19,17 +19,18 @@ def test_all_height_combinations_are_partitioned_without_overlap():
     splits = manifest["splits"]
     assert {key: len(value) for key, value in splits.items()} == config["split_counts"]
     cases = [case for group in splits.values() for case in group]
-    assert len(cases) == len({case["case_id"] for case in cases}) == 27
+    assert len(cases) == len({case["case_id"] for case in cases}) == 9
     observed = {
-        (case["layout"]["plug_support_top_world_m"][2],
-         case["layout"]["adapter_support_top_world_m"][2],
+        (case["layout"]["table_top_world_m"],
          case["layout"]["assembly_frame_origin_world_m"][2])
         for case in cases
     }
-    assert len(observed) == 27
-    assert {height[0] for height in observed} == set(config["sources"]["plug_support_heights_m"])
-    assert {height[1] for height in observed} == set(config["sources"]["adapter_support_heights_m"])
-    assert {height[2] for height in observed} == set(config["assembly"]["heights_m"])
+    assert len(observed) == 9
+    assert {height[0] for height in observed} == set(config["sources"]["table_top_heights_m"])
+    assert {height[1] for height in observed} == set(config["assembly"]["heights_m"])
+    assert all(case["layout"]["plug_support_top_world_m"][2]
+               == case["layout"]["adapter_support_top_world_m"][2]
+               == case["layout"]["table_top_world_m"] for case in cases)
 
 
 def test_seed_is_reproducible_and_does_not_modify_caller_configuration():
@@ -47,9 +48,9 @@ def test_seed_is_reproducible_and_does_not_modify_caller_configuration():
 
 
 @pytest.mark.parametrize("mutation", [
-    lambda c: c["sources"].update(plug_support_heights_m=[0.7, 0.7]),
-    lambda c: c["sources"].update(plug_support_heights_m=[0.7, math.nan, 0.8]),
-    lambda c: c["sources"].update(plug_support_heights_m=[0.7, True, 0.8]),
+    lambda c: c["sources"].update(table_top_heights_m=[0.7, 0.7]),
+    lambda c: c["sources"].update(table_top_heights_m=[0.7, math.nan, 0.8]),
+    lambda c: c["sources"].update(table_top_heights_m=[0.7, True, 0.8]),
     lambda c: c["sources"].update(adapter_xy_m=c["sources"]["plug_xy_m"]),
     lambda c: c["split_counts"].update(eval=5),
     lambda c: c.update(base_mode="mobile"),
@@ -60,7 +61,7 @@ def test_seed_is_reproducible_and_does_not_modify_caller_configuration():
     lambda c: c.update(mobile_base=True),
     lambda c: c["sources"].update(dynamic_support_motion=True),
     lambda c: c["assembly"].update(admitted=True),
-    lambda c: c.update(schema_version=1.0),
+    lambda c: c.update(schema_version=2.0),
     lambda c: c["controller_contract"].update(whole_body_policy_learning=0),
     lambda c: c["controller_contract"].update(ppo_action_dimension=6.0),
 ])
@@ -76,7 +77,7 @@ def test_manifest_writer_preserves_existing_evidence(tmp_path):
     target = tmp_path / "layouts.json"
     write_manifest(target, manifest)
     original = target.read_bytes()
-    assert json.loads(original)["case_count"] == 27
+    assert json.loads(original)["case_count"] == 9
     with pytest.raises(FileExistsError):
         write_manifest(target, manifest)
     assert target.read_bytes() == original
@@ -86,7 +87,7 @@ def test_cli_generates_proposals_without_isaac_or_ppo(tmp_path):
     output = tmp_path / "layouts.json"
     command = [sys.executable, "-m", "rby1_cable_assembly", "--config", str(CONFIG), "--output", str(output)]
     result = subprocess.run(command, check=True, capture_output=True, text=True)
-    assert json.loads(result.stdout) == {"output": str(output), "cases": 27,
+    assert json.loads(result.stdout) == {"output": str(output), "cases": 9,
                                        "physics_admitted": False, "ppo_trained": False}
     data = json.loads(output.read_text())
     assert data["artifact_type"] == "layout_proposals_not_rollout_results"

@@ -375,7 +375,7 @@ def validate_runtime_video(
 
 
 def presentation_camera_pose(
-    camera_name: str, assembly_goal_world_m: Sequence[float]
+    camera_name: str, assembly_goal_world_m: Sequence[float], *, tabletop_floor: bool = False
 ) -> dict[str, Any]:
     """Return one immutable presentation pose, shifted with assembly height."""
 
@@ -385,9 +385,15 @@ def presentation_camera_pose(
     if camera_name not in PRESENTATION_CAMERAS:
         raise ValueError(f"unknown presentation camera: {camera_name}")
     source = PRESENTATION_CAMERAS[camera_name]
+    if tabletop_floor and camera_name == "wide":
+        return {"eye_world_m": (2.4, -1.7, 1.65),
+                "lookat_world_m": (0.50, -0.05, 0.65), "focal_length_mm": 26.0}
     eye = np.asarray(source["eye_world_m"], dtype=np.float64)
     lookat = np.asarray(source["lookat_world_m"], dtype=np.float64)
     if camera_name == "close":
+        delta_xy = goal[:2] - np.asarray((0.4, 0.0))
+        eye[:2] += delta_xy
+        lookat[:2] += delta_xy
         delta_z = goal[2] - float(source["reference_assembly_z_m"])
         eye[2] += delta_z
         lookat[2] += delta_z
@@ -735,7 +741,10 @@ class RuntimeVideoRecorder:
                 "lookat_world_m": tuple(VIDEO_CAMERA["lookat_world_m"]),
                 "focal_length_mm": float(VIDEO_CAMERA["focal_length_mm"]),
             }
-        return presentation_camera_pose(camera_name, self.assembly_goal_world_m)
+        task = getattr(getattr(getattr(self, "env", None), "cfg", None), "rj45_task", {})
+        tabletop_floor = task.get("height_runtime_overlay", {}).get("scene_mode") == "common_tabletop_floor_cable"
+        return presentation_camera_pose(camera_name, self.assembly_goal_world_m,
+                                        tabletop_floor=tabletop_floor)
 
     def _set_camera(self, camera_name: str) -> None:
         pose = self._camera_pose(camera_name)
@@ -826,8 +835,8 @@ class RuntimeVideoRecorder:
             if not self.presentation
             else {
                 "mode": "presentation_two_view_hard_cut",
-                "wide": presentation_camera_pose("wide", self.assembly_goal_world_m),
-                "close": presentation_camera_pose("close", self.assembly_goal_world_m),
+                "wide": self._camera_pose("wide"),
+                "close": self._camera_pose("close"),
                 "gate": PRESENTATION_GATE,
                 "cut_count": self.camera_selector.cut_count,
                 "final_camera_name": self.camera_name,
@@ -870,6 +879,33 @@ def write_link_reset_state(view, transforms, velocities, indices) -> None:
     view.set_velocities(velocities, indices)
 
 
+def runtime_cable_configuration(task: dict[str, Any], env_root: str) -> tuple[PhysicalCableConfig, tuple[float, ...]]:
+    """Use the selected task's physical model for authoring and episode reset."""
+    overlay = task.get("height_runtime_overlay", {})
+    model = dict(overlay.get("cable_model") or {})
+    model.update(prim_path=f"{env_root}/PhysicalCable", plug_prim_path=f"{env_root}/Plug",
+                 table_top_z_m=float(task["table"]["top_height_m"]))
+    anchor = tuple(float(value) for value in overlay.get("plug_local_cable_anchor_m", PLUG_LOCAL_CABLE_ANCHOR_M))
+    if len(anchor) != 3 or not np.isfinite(anchor).all():
+        raise ValueError("physical cable anchor must be a finite three-vector")
+    return PhysicalCableConfig(**model), anchor
+
+
+def floor_contact_measurement(view: Any, physics_dt_s: float) -> dict[str, Any]:
+    """Summarize measured PhysX normal forces filtered to ground colliders."""
+    value = view.get_contact_force_matrix(dt=physics_dt_s)
+    if hasattr(value, "detach"):
+        value = value.detach().cpu()
+    forces = np.asarray(value)
+    if forces.ndim != 3 or forces.shape[-1] != 3 or not np.isfinite(forces).all():
+        raise RuntimeError("invalid cable floor-contact force tensor")
+    per_link = np.linalg.norm(forces, axis=-1).sum(axis=1)
+    return {"floor_contact_source": "physx_ground_filtered_normal_forces",
+            "floor_contact_link_count": int(np.count_nonzero(per_link > 1e-6)),
+            "floor_contact_total_normal_force_n": float(per_link.sum()),
+            "floor_contact_max_link_normal_force_n": float(per_link.max(initial=0.0))}
+
+
 def make_physical_cable_baseline_env_type(base_cls: type, task: dict[str, Any]) -> type:
     if not isinstance(base_cls, type) or task.get("task_id") != "rj45-v1":
         raise ValueError("physical cable baseline requires an environment type and rj45-v1")
@@ -889,17 +925,14 @@ def make_physical_cable_baseline_env_type(base_cls: type, task: dict[str, Any]) 
             if not plug.IsValid() or not plug.HasAPI(UsdPhysics.RigidBodyAPI):
                 raise RuntimeError("plug rigid body is unavailable before first reset")
             matrix = UsdGeom.Xformable(plug).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
-            anchor = matrix.Transform(Gf.Vec3d(*PLUG_LOCAL_CABLE_ANCHOR_M))
+            config, local_anchor = runtime_cable_configuration(task, env_root)
+            anchor = matrix.Transform(Gf.Vec3d(*local_anchor))
             direction = matrix.TransformDir(Gf.Vec3d(0.0, -1.0, 0.0)).GetNormalized()
-            config = PhysicalCableConfig(
-                prim_path=f"{env_root}/PhysicalCable", plug_prim_path=plug_path,
-                table_top_z_m=float(task["table"]["top_height_m"]),
-            )
             layout_factory = getattr(self, "height_cable_initial_boundaries", None)
             boundaries = None if layout_factory is None else layout_factory(tuple(anchor), tuple(direction), config)
             self._physical_cable = author_physical_cable(
                 stage, plug_path, tuple(anchor), tuple(direction), config,
-                plug_local_anchor=PLUG_LOCAL_CABLE_ANCHOR_M,
+                plug_local_anchor=local_anchor,
                 boundaries=boundaries,
             )
             for link in self._physical_cable.link_paths:
@@ -908,6 +941,12 @@ def make_physical_cable_baseline_env_type(base_cls: type, task: dict[str, Any]) 
                 )
             self._cable_authored_plug_position = np.asarray(matrix.ExtractTranslation(), dtype=np.float32)
             self._cable_authored_before_first_reset = True
+            ground = stage.GetPrimAtPath("/World/Ground")
+            self._cable_ground_colliders = [str(prim.GetPath()) for prim in Usd.PrimRange(ground)
+                if prim.HasAPI(UsdPhysics.CollisionAPI)
+                and UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get() is not False]
+            if not self._cable_ground_colliders:
+                raise RuntimeError("physical cable requires resolved ground colliders")
 
         def __init__(self, cfg, render_mode=None, **kwargs):
             super().__init__(cfg, render_mode, **kwargs)
@@ -917,6 +956,12 @@ def make_physical_cable_baseline_env_type(base_cls: type, task: dict[str, Any]) 
             self._physical_cable.bind_simulation(simulation_view=view)
             self._cable_link_view = view.create_rigid_body_view(self._physical_cable.link_paths)
             assert_view_paths(self._cable_link_view, self._physical_cable.link_paths)
+            self._cable_floor_contact_view = view.create_rigid_contact_view(
+                self._physical_cable.config.prim_path + "/Links/link_*",
+                filter_patterns=self._cable_ground_colliders,
+            )
+            if self._cable_floor_contact_view.sensor_count != len(self._physical_cable.link_paths):
+                raise RuntimeError("cable ground contact sensors do not match authored links")
             self._cable_reset_transforms = torch.as_tensor(
                 link_reset_transforms_xyzw(self._physical_cable.boundaries), device=self.device
             )
@@ -959,7 +1004,7 @@ def make_physical_cable_baseline_env_type(base_cls: type, task: dict[str, Any]) 
         def _get_dones(self):
             terminated, truncated = super()._get_dones()
             if bool(torch.any(terminated | truncated).item()):
-                measurement = self._physical_cable.measure()
+                measurement = self.physical_cable_measurement()
                 self._terminal_cable_measurement = measurement
                 snapshot = self.extras.get("terminal_snapshot")
                 if isinstance(snapshot, dict):
@@ -967,12 +1012,14 @@ def make_physical_cable_baseline_env_type(base_cls: type, task: dict[str, Any]) 
             return terminated, truncated
 
         def physical_cable_measurement(self) -> dict[str, Any]:
-            return self._physical_cable.measure()
+            return {**self._physical_cable.measure(),
+                    **floor_contact_measurement(self._cable_floor_contact_view, float(self.cfg.sim.dt))}
 
         def physical_cable_report(self) -> dict[str, Any]:
             return {**self._physical_cable.describe(), "condition": CONDITION,
                     "authored_before_first_reset": self._cable_authored_before_first_reset,
                     "episode_reset_supported": True, "reset_count": self._cable_reset_count,
+                    "floor_contact_filter_paths": self._cable_ground_colliders,
                     "terminal_measurement": self._terminal_cable_measurement}
 
     PhysicalCableBaselineEnv.__name__ = f"PhysicalCableBaseline{base_cls.__name__}"

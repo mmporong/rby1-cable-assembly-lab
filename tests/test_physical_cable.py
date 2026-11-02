@@ -13,6 +13,50 @@ from rby1_cable_assembly import physical_cable as MODULE
 from rby1_cable_assembly import smoke
 
 
+def _segment_distance(first_start, first_end, second_start, second_end):
+    """Return the exact closest distance between two finite 3-D segments."""
+    first = first_end - first_start
+    second = second_end - second_start
+    offset = first_start - second_start
+    aa = float(np.dot(first, first))
+    bb = float(np.dot(first, second))
+    cc = float(np.dot(second, second))
+    dd = float(np.dot(first, offset))
+    ee = float(np.dot(second, offset))
+    denominator = aa * cc - bb * bb
+    small = 1.0e-15
+    if denominator < small:
+        first_numerator, first_denominator = 0.0, 1.0
+        second_numerator, second_denominator = ee, cc
+    else:
+        first_numerator = bb * ee - cc * dd
+        second_numerator = aa * ee - bb * dd
+        first_denominator = second_denominator = denominator
+        if first_numerator < 0.0:
+            first_numerator, second_numerator, second_denominator = 0.0, ee, cc
+        elif first_numerator > first_denominator:
+            first_numerator, second_numerator, second_denominator = first_denominator, ee + bb, cc
+    if second_numerator < 0.0:
+        second_numerator = 0.0
+        if -dd < 0.0:
+            first_numerator = 0.0
+        elif -dd > aa:
+            first_numerator = first_denominator
+        else:
+            first_numerator, first_denominator = -dd, aa
+    elif second_numerator > second_denominator:
+        second_numerator = second_denominator
+        if -dd + bb < 0.0:
+            first_numerator = 0.0
+        elif -dd + bb > aa:
+            first_numerator = first_denominator
+        else:
+            first_numerator, first_denominator = -dd + bb, aa
+    first_fraction = 0.0 if abs(first_numerator) < small else first_numerator / first_denominator
+    second_fraction = 0.0 if abs(second_numerator) < small else second_numerator / second_denominator
+    return float(np.linalg.norm(offset + first_fraction * first - second_fraction * second))
+
+
 def test_physical_contract_has_exact_mass_geometry_and_joint_counts():
     config = MODULE.PhysicalCableConfig()
     assert config.link_count == 24
@@ -23,6 +67,78 @@ def test_physical_contract_has_exact_mass_geometry_and_joint_counts():
     assert config.link_mass_kg * 24 == pytest.approx(0.0105)
     assert config.prim_path == "/World/Cable"
     assert config.plug_prim_path == "/World/Plug"
+
+
+def test_physical_contract_accepts_a_long_dense_cable_and_rejects_invalid_counts():
+    config = MODULE.PhysicalCableConfig(
+        link_count=96, total_length_m=2.0, radius_m=0.004, total_mass_kg=0.06
+    )
+    assert config.segment_length_m == pytest.approx(2.0 / 96)
+    assert config.link_mass_kg * config.link_count == pytest.approx(0.06)
+    for invalid in (0, -1, 1.5, True):
+        with pytest.raises(ValueError, match="positive integer"):
+            MODULE.PhysicalCableConfig(link_count=invalid)
+
+
+@pytest.mark.parametrize("table_height", (0.68, 0.75, 0.82))
+def test_tabletop_route_has_slack_hangs_outside_desk_and_contacts_floor(table_height):
+    config = MODULE.PhysicalCableConfig(
+        link_count=96,
+        total_length_m=2.0,
+        radius_m=0.004,
+        total_mass_kg=0.06,
+        table_top_z_m=table_height,
+    )
+    table_min = np.asarray((0.452535, -0.4095, 0.0))
+    table_max = np.asarray((1.284535, 0.4095, table_height))
+    anchor = np.asarray((0.55, -0.25637, table_height + config.radius_m + 0.0001))
+    points = MODULE.tabletop_floor_boundaries(
+        anchor,
+        (0.0, -1.0, 0.0),
+        config,
+        table_bounds_min=table_min,
+        table_bounds_max=table_max,
+    )
+
+    deltas = np.diff(points, axis=0)
+    lengths = np.linalg.norm(deltas, axis=1)
+    centers = (points[:-1] + points[1:]) * 0.5
+    axes = deltas / lengths[:, None]
+    lowest = centers[:, 2] - np.abs(axes[:, 2]) * config.cylinder_height_m * 0.5 - config.radius_m
+    tabletop_links = np.flatnonzero(centers[:, 2] >= table_height + config.radius_m - 1.0e-9)
+    floor_links = np.flatnonzero(lowest <= config.contact_offset_m + 1.0e-5)
+
+    assert points.shape == (97, 3)
+    assert lengths == pytest.approx(np.full(96, config.segment_length_m), abs=1.0e-12)
+    assert len(tabletop_links) >= 30
+    assert np.ptp(points[tabletop_links, 0]) >= 0.25
+    assert points[tabletop_links, 0].min() >= table_min[0] + config.radius_m
+    assert points[tabletop_links, 0].max() <= table_max[0] - config.radius_m
+    assert lowest[tabletop_links].min() >= table_height - 1.0e-9
+    assert np.any((centers[:, 1] < table_min[1] - config.radius_m) & (centers[:, 2] < table_height))
+    assert len(floor_links) * config.segment_length_m >= 0.30
+    assert lowest.min() == pytest.approx(0.0, abs=1.0e-12)
+    assert points[-1, 2] == pytest.approx(config.radius_m)
+    nonadjacent_distances = [
+        _segment_distance(points[i], points[i + 1], points[j], points[j + 1])
+        for i in range(config.link_count)
+        for j in range(i + 2, config.link_count)
+    ]
+    assert min(nonadjacent_distances) >= 2 * config.radius_m - 1.0e-12
+
+
+def test_tabletop_route_rejects_wrong_exit_and_insufficient_length():
+    config = MODULE.PhysicalCableConfig(
+        link_count=24, total_length_m=0.35, radius_m=0.0024, table_top_z_m=0.75
+    )
+    kwargs = {
+        "table_bounds_min": (0.452535, -0.4095, 0.0),
+        "table_bounds_max": (1.284535, 0.4095, 0.75),
+    }
+    with pytest.raises(ValueError, match="canonical -Y"):
+        MODULE.tabletop_floor_boundaries((0.55, -0.24, 0.7524), (1, 0, 0), config, **kwargs)
+    with pytest.raises(ValueError, match="too short"):
+        MODULE.tabletop_floor_boundaries((0.55, -0.24, 0.7524), (0, -1, 0), config, **kwargs)
 
 
 def test_initial_chain_preserves_every_capsule_end_to_end_length():
@@ -89,6 +205,9 @@ def test_usd_session_layer_topology_and_straight_joint_frames():
     for path in handle.link_paths:
         body = stage.GetPrimAtPath(path)
         assert body.HasAPI(UsdPhysics.RigidBodyAPI)
+        assert "PhysxContactReportAPI" in body.GetMetadata("apiSchemas").explicitItems
+        assert body.GetAttribute("physxContactReport:threshold").Get() == pytest.approx(0.0)
+        assert body.GetAttribute("physxRigidBody:sleepThreshold").Get() == pytest.approx(0.0)
         assert UsdPhysics.MassAPI(body).GetMassAttr().Get() == pytest.approx(0.0004375)
         capsule = UsdGeom.Capsule.Get(stage, f"{path}/Collider")
         assert capsule.GetAxisAttr().Get() == UsdGeom.Tokens.y
@@ -130,6 +249,46 @@ def test_handle_retains_shared_simulation_view_and_checks_order():
     assert handle.bind_simulation(simulation_view=simulation) is handle
     assert handle._simulation_view is simulation
     assert simulation.calls == [["/Plug", *links]]
+
+
+def test_handle_describe_and_measure_use_dynamic_link_count_and_floor_geometry():
+    config = MODULE.PhysicalCableConfig(
+        link_count=2,
+        total_length_m=0.20,
+        radius_m=0.01,
+        total_mass_kg=0.04,
+        contact_offset_m=0.003,
+    )
+    handle = MODULE.PhysicalCableHandle(
+        None,
+        config,
+        "/Plug",
+        ["/Cable/link_00", "/Cable/link_01"],
+        ["/J0", "/J1"],
+        np.zeros((3, 3)),
+        (0, 0, 0),
+    )
+    transforms = np.asarray(
+        [
+            (0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 1.0),
+            (0.0, 0.05, 0.01, 0.0, 0.0, 0.0, 1.0),
+            (0.0, 0.15, 0.01, 0.0, 0.0, 0.0, 1.0),
+        ]
+    )
+    handle._view = SimpleNamespace(
+        get_transforms=lambda: transforms,
+        get_velocities=lambda: np.zeros((3, 6)),
+        get_masses=lambda: np.asarray(((0.004,), (0.02,), (0.02,))),
+    )
+
+    description = handle.describe()
+    measurement = handle.measure()
+    assert description["model"].startswith("2_capsule")
+    assert description["link_count"] == description["joint_count"] == 2
+    assert measurement["lowest_point_z_m"] == pytest.approx(0.0)
+    assert measurement["minimum_floor_gap_m"] == pytest.approx(0.0)
+    assert measurement["floor_geometry_contact_link_count"] == 2
+    assert measurement["floor_geometry_contact_link_indices"] == [0, 1]
 
 
 def test_handle_can_create_tensor_view_without_unsupported_reset(monkeypatch):

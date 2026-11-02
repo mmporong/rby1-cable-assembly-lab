@@ -1,0 +1,30 @@
+{
+  "plug": {
+    "value": [
+      -0.003075000113844872,
+      0.004905000113844871
+    ],
+    "unit": "m",
+    "measured_at": "2026-11-02",
+    "valid_for": {
+      "asset_relative_path": "assets/generated/tasks/rj45-v1/plug.usda",
+      "sha256": "a5de73a569df4da2a87436e214bdcc07208dddb42b0bfbc67787d514aa3529a9",
+      "root_prim": "/Plug"
+    },
+    "method": "union of enabled collider world bounds in identity-root generated USD"
+  },
+  "socket": {
+    "value": [
+      -0.011000000130683182,
+      0.011000000108033418
+    ],
+    "unit": "m",
+    "measured_at": "2026-11-02",
+    "valid_for": {
+      "asset_relative_path": "assets/generated/tasks/rj45-v1/socket.usda",
+      "sha256": "d0f436ca28bbe2091377681e44320558061fd60311fa0f5f6dbac7fba8197c64",
+      "root_prim": "/Socket"
+    },
+    "method": "union of enabled collider world bounds in identity-root generated USD"
+  }
+}

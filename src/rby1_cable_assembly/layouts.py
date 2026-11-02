@@ -54,14 +54,14 @@ def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
         "height_change", "base_mode", "cable_tail", "seed", "sources", "assembly",
         "split_counts", "cable_model", "controller_contract",
     }, "task configuration")
-    if type(data.get("schema_version")) is not int or data["schema_version"] != 1:
+    if type(data.get("schema_version")) is not int or data["schema_version"] != 2:
         raise ValueError("unsupported layout schema_version")
     required = {
-        "task_id": "rby1-height-cable-mating-v1",
+        "task_id": "rby1-tabletop-cable-mating-v2",
         "units": "SI",
         "parameter_status": "simulation_design_assumptions_not_measurements",
         "coordinate_frame": "world_z_up",
-        "height_change": "between_episodes_supports_stationary_during_episode",
+        "height_change": "between_episodes_common_table_height_stationary_during_episode",
         "base_mode": "fixed",
         "cable_tail": "free",
     }
@@ -73,7 +73,7 @@ def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("seed must be a non-negative integer")
     sources, assembly = data["sources"], data["assembly"]
     _keys(sources, {
-        "plug_xy_m", "adapter_xy_m", "plug_support_heights_m", "adapter_support_heights_m",
+        "plug_xy_m", "adapter_xy_m", "table_top_heights_m",
         "minimum_xy_separation_m", "pregrasp_clearance_m",
     }, "sources")
     _keys(assembly, {"xy_m", "heights_m"}, "assembly")
@@ -84,11 +84,8 @@ def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
     minimum = _number(sources["minimum_xy_separation_m"], "minimum_xy_separation_m", positive=True)
     if math.dist(plug_xy, adapter_xy) < minimum:
         raise ValueError("supply positions are closer than minimum_xy_separation_m")
-    levels = (
-        _heights(sources["plug_support_heights_m"], "plug_support_heights_m"),
-        _heights(sources["adapter_support_heights_m"], "adapter_support_heights_m"),
-        _heights(assembly["heights_m"], "assembly.heights_m"),
-    )
+    levels = (_heights(sources["table_top_heights_m"], "table_top_heights_m"),
+              _heights(assembly["heights_m"], "assembly.heights_m"))
     if not math.isfinite(max(max(group) for group in levels) + clearance):
         raise ValueError("height plus pregrasp clearance must remain finite")
     counts = data["split_counts"]
@@ -134,11 +131,8 @@ def generate_manifest(config: Mapping[str, Any], *, seed: int | None = None) -> 
         data["seed"] = seed
         data = validate_config(data)
     sources, assembly = data["sources"], data["assembly"]
-    combinations = list(product(
-        sorted(sources["plug_support_heights_m"]),
-        sorted(sources["adapter_support_heights_m"]),
-        sorted(assembly["heights_m"]),
-    ))
+    combinations = list(product(sorted(sources["table_top_heights_m"]),
+                                sorted(assembly["heights_m"])))
     random.Random(data["seed"]).shuffle(combinations)
     splits: dict[str, list[dict[str, Any]]] = {}
     seen: set[str] = set()
@@ -146,10 +140,11 @@ def generate_manifest(config: Mapping[str, Any], *, seed: int | None = None) -> 
     for split in ("train", "dev", "eval"):
         split_cases = []
         count = data["split_counts"][split]
-        for plug_z, adapter_z, assembly_z in combinations[cursor:cursor + count]:
+        for table_z, assembly_z in combinations[cursor:cursor + count]:
             layout = {
-                "plug_support_top_world_m": [*sources["plug_xy_m"], plug_z],
-                "adapter_support_top_world_m": [*sources["adapter_xy_m"], adapter_z],
+                "table_top_world_m": table_z,
+                "plug_support_top_world_m": [*sources["plug_xy_m"], table_z],
+                "adapter_support_top_world_m": [*sources["adapter_xy_m"], table_z],
                 "assembly_frame_origin_world_m": [*assembly["xy_m"], assembly_z],
                 "pregrasp_clearance_m": sources["pregrasp_clearance_m"],
             }
@@ -165,7 +160,7 @@ def generate_manifest(config: Mapping[str, Any], *, seed: int | None = None) -> 
         splits[split] = split_cases
         cursor += count
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "artifact_type": "layout_proposals_not_rollout_results",
         "task_id": data["task_id"],
         "config_sha256": hashlib.sha256(canonical_json(data).encode()).hexdigest(),

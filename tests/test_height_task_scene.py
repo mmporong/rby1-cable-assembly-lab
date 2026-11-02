@@ -1,6 +1,5 @@
 from copy import deepcopy
 import json
-import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,8 +9,7 @@ from pxr import Gf, Usd, UsdGeom, UsdPhysics
 from rby1_cable_assembly.height_task import (
     apply_case_overrides, derive_case_overrides, select_height_case, validate_allowlisted_diff,
 )
-from rby1_cable_assembly.height_scene import prepare_runtime_bench, staged_cable_boundaries
-from rby1_cable_assembly.physical_cable import PhysicalCableConfig
+from rby1_cable_assembly.height_scene import prepare_runtime_bench
 import numpy as np
 
 
@@ -24,12 +22,18 @@ def frozen_task():
 
 
 def test_case_roots_use_collider_underside_and_keep_evaluation_protected():
-    case = select_height_case(REPO / "configs/task.json", case_id="height-ead66448086f5320")
+    case = select_height_case(REPO / "configs/task.json", case_id="height-d21d92c7e9b84f96")
     task = frozen_task()
     before = deepcopy(task)
     overrides = derive_case_overrides(case, task)
-    assert overrides["plug_initial_position_m"][2] == pytest.approx(0.683075)
-    assert overrides["socket_initial_position_m"][2] == pytest.approx(0.731)
+    assert overrides["plug_initial_position_m"][2] == pytest.approx(0.6831750001)
+    assert overrides["socket_initial_position_m"][2] == pytest.approx(0.6911000001)
+    assert overrides["part_collider_local_min_z_m"] == pytest.approx(
+        {"plug": -0.0030750001, "socket": -0.0110000001}
+    )
+    assert overrides["cable_model"] == {
+        "link_count": 96, "total_length_m": 2.0, "radius_m": .004, "total_mass_kg": .06,
+    }
     assert len(overrides["height_coupled_ik"]["preferred_joint_positions_rad"]) == 20
     cfg = SimpleNamespace(rj45_task=task, plug=SimpleNamespace(init_state=SimpleNamespace()),
                           socket=SimpleNamespace(init_state=SimpleNamespace()))
@@ -37,7 +41,7 @@ def test_case_roots_use_collider_underside_and_keep_evaluation_protected():
     assert task["evaluation"] == before["evaluation"]
     assert task["contact"] == before["contact"]
     assert task["plug"]["initial_orientation_wxyz"] == before["plug"]["initial_orientation_wxyz"]
-    assert cfg.assembly_socket_goal_m == (0.4, 0.0, 0.9)
+    assert cfg.assembly_socket_goal_m == (0.55, 0.0, 0.9)
     validate_allowlisted_diff(before, task)
     task["evaluation"]["max_contact_force_n"] = 100
     with pytest.raises(ValueError, match="protected"):
@@ -52,9 +56,41 @@ def test_case_selection_does_not_move_a_case_across_splits():
         select_height_case(REPO / "configs/task.json", index=-1)
 
 
-def test_runtime_nest_reference_keeps_cube_geometry_and_clearance(tmp_path):
+def test_unequal_surfaces_are_rejected_even_without_a_cable_model():
+    from rby1_cable_assembly.height_task import HeightCase
+    case = HeightCase("bad", "train", (.55, -.24, .68), (.55, .24, .75), (.55, 0, .9), .1)
+    with pytest.raises(ValueError, match="common surface"):
+        derive_case_overrides(case, frozen_task())
+
+
+def test_recorded_geometry_matches_frozen_colliders_and_places_undersides_on_table():
+    from rby1_cable_assembly.layouts import generate_manifest, load_config
+    from rby1_cable_assembly.assets import EXPECTED_FILES, file_sha256
+    records = json.loads((REPO / "configs/connector_geometry.json").read_text())
+    for name, root_path in (("plug", "/Plug"), ("socket", "/Socket")):
+        path = SOURCE / EXPECTED_FILES[name][0]
+        assert file_sha256(path) == records[name]["valid_for"]["sha256"]
+        stage = Usd.Stage.Open(str(path))
+        cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_, UsdGeom.Tokens.proxy])
+        boxes = [cache.ComputeWorldBound(prim).ComputeAlignedBox()
+                 for prim in Usd.PrimRange(stage.GetPrimAtPath(root_path))
+                 if prim.HasAPI(UsdPhysics.CollisionAPI)]
+        measured = [min(float(box.GetMin()[2]) for box in boxes),
+                    max(float(box.GetMax()[2]) for box in boxes)]
+        assert records[name]["value"] == pytest.approx(measured, abs=1e-12)
+    manifest = generate_manifest(load_config(REPO / "configs/task.json"))
+    for split, rows in manifest["splits"].items():
+        for row in rows:
+            case = select_height_case(REPO / "configs/task.json", case_id=row["case_id"], split=split)
+            overrides = derive_case_overrides(case, frozen_task())
+            for kind in ("plug", "socket"):
+                underside = overrides[kind + "_initial_position_m"][2] + records[kind]["value"][0]
+                assert underside - case.table_top_world_m == pytest.approx(.0001, abs=1e-12)
+
+
+def test_runtime_table_has_no_auxiliary_supports_and_stages_floor_contact_cable(tmp_path):
     source = frozen_task()
-    case = select_height_case(REPO / "configs/task.json", case_id="height-ead66448086f5320")
+    case = select_height_case(REPO / "configs/task.json", case_id="height-d21d92c7e9b84f96")
     cfg = SimpleNamespace(rj45_task=source, plug=SimpleNamespace(init_state=SimpleNamespace()),
                           socket=SimpleNamespace(init_state=SimpleNamespace()))
     apply_case_overrides(cfg, source, derive_case_overrides(case, source))
@@ -87,87 +123,46 @@ def test_runtime_nest_reference_keeps_cube_geometry_and_clearance(tmp_path):
     report = handle.describe()
     assert report["canonical_simready"] is False
     assert report["bench_collision_min_world_m"][2] == pytest.approx(0)
-    assert report["bench_runtime_x_shift_m"] == pytest.approx(.075)
+    assert report["bench_collision_max_world_m"][2] == pytest.approx(.68)
+    assert report["bench_runtime_x_shift_m"] == pytest.approx(.15)
     assert report["bench_configured_scale_xyz"][1] == pytest.approx(.65)
     assert report["bench_runtime_local_x_scale"] == pytest.approx(.9)
-    assert report["bench_scale_xyz"] == pytest.approx((.9, .65, .4))
+    assert report["bench_scale_xyz"] == pytest.approx((.9, .65, .68))
     assert report["bench_world_y_expansion_local_axis"] == (
         "x_due_to_canonical_90deg_z_rotation"
     )
     assert report["bench_collision_min_world_m"][1] < -.35
     assert report["bench_collision_max_world_m"][1] > .35
-    assert report["bench_collision_min_world_m"][0] == pytest.approx(.377535)
+    assert report["bench_collision_min_world_m"][0] == pytest.approx(.452535)
     assert report["bench_translation_world_m"][0] == pytest.approx(
-        report["bench_configured_position_world_m"][0] + .075
+        report["bench_configured_position_world_m"][0] + .15
     )
-    assert report["fixture_support_minimum_footprint_margin_m"] >= .009
-    assert len(report["fixture_support_base_bounds"]) == 9
-    for support in report["fixture_support_base_bounds"].values():
-        assert support["minimum_world_m"][2] == pytest.approx(
-            report["bench_collision_max_world_m"][2]
-        )
-        assert min(support["footprint_margins_m"]) >= .009
-    assert report["plug_nest_top_world_m"] == pytest.approx(.68)
+    assert report["auxiliary_support_prim_paths"] == []
+    assert report["support_design"] == (
+        "parts rest on the common SimReady tabletop without auxiliary supports"
+    )
     assert report["assembly_target_support"] == (
         "free_space_no_static_rail_adapter_remains_held_by_gripper"
     )
-    assert report["assembly_target_world_m"] == pytest.approx((.4, 0, .9))
-    assert "/World/envs/env_0/HeightFixtures/Assembly/Rail" not in handle.collider_paths
-    assert report["nest_source_immutable"] is True
-    assert len(handle.collider_paths) >= 9
+    assert report["assembly_target_world_m"] == pytest.approx((.55, 0, .9))
+    assert report["table_source_immutable"] is True
+    assert handle.collider_paths == ("/World/envs/env_0/HeightFixtures/SimReadyBench/Collisions/Cube",)
     for path in handle.collider_paths:
         prim = stage.GetPrimAtPath(path)
         assert prim.HasAPI(UsdPhysics.CollisionAPI)
         assert prim.GetAttribute("physxCollision:contactOffset").Get() == pytest.approx(2e-5)
-    guides = [path for path in handle.collider_paths if "/CableGuide/" in path]
-    assert len(guides) == 6
-    cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_])
-    for path in guides:
-        cube = UsdGeom.Cube.Get(stage, path)
-        assert UsdGeom.Xformable(cube).GetOrderedXformOps()[2].Get()[1] == pytest.approx(.0036)
-        bound = cache.ComputeWorldBound(cube.GetPrim()).ComputeAlignedBox()
-        assert (bound.GetMin()[0] + bound.GetMax()[0]) / 2 == pytest.approx(.4)
-        assert bound.GetMax()[2] == pytest.approx(.68)
-    lip_path = "/World/envs/env_0/HeightFixtures/CableTray/NegativeYRetainingLip"
-    assert lip_path in handle.collider_paths
-    lip_bound = cache.ComputeWorldBound(stage.GetPrimAtPath(lip_path)).ComputeAlignedBox()
-    staging = report["cable_staging"]
-    assert staging["straight_exit_link_count"] == 6
-    assert lip_bound.GetMin()[1] == pytest.approx(
-        staging["negative_y_retaining_lip"]["inner_edge_y_world_m"]
-        - staging["negative_y_retaining_lip"]["thickness_m"]
-    )
-    assert lip_bound.GetMax()[1] == pytest.approx(
-        staging["negative_y_retaining_lip"]["inner_edge_y_world_m"]
-    )
-    assert lip_bound.GetMin()[2] == pytest.approx(.68)
-    assert lip_bound.GetMax()[2] == pytest.approx(.688)
-    assert staging["negative_y_retaining_lip"]["constraint"] is False
-    nest = stage.GetPrimAtPath("/World/envs/env_0/HeightFixtures/PlugSupport/Nest/pickup_nest")
-    assert nest.IsA(UsdGeom.Cube)
-    actual_plug = UsdGeom.Xform.Define(stage, "/World/envs/env_0/Plug").GetPrim()
-    UsdPhysics.RigidBodyAPI.Apply(actual_plug)
-    matches = [str(prim.GetPath()) for prim in stage.Traverse()
-               if re.fullmatch(r"/World/envs/env_.*/Plug", str(prim.GetPath()))]
-    assert matches == ["/World/envs/env_0/Plug"]
-    rail = UsdGeom.Cube.Get(stage, "/World/envs/env_0/HeightFixtures/Adapter/Rail")
-    assert UsdGeom.Xformable(rail).GetOrderedXformOps()[1].Get().GetLength() > 0
-
-
-def test_staged_cable_is_a_free_exact_length_chain_above_the_tray():
-    cfg = PhysicalCableConfig(table_top_z_m=.68)
-    points = staged_cable_boundaries((.4, -.25637, .683575), (0, -1, 0), cfg)
-    assert points.shape == (25, 3)
+    forbidden_names = ("PlugSupport", "Adapter/Rail", "CableTray", "CableGuide")
+    assert not any(any(name in str(prim.GetPath()) for name in forbidden_names) for prim in stage.Traverse())
+    points = np.asarray(report["cable_boundaries_world_m"])
+    assert points.shape == (97, 3)
     increments = np.diff(points, axis=0)
     lengths = np.linalg.norm(increments, axis=1)
-    assert lengths == pytest.approx(np.full(24, .35 / 24))
-    assert points[:, 2] == pytest.approx(np.full(25, .683575))
-    assert increments[:6] == pytest.approx(
-        np.tile((0.0, -.35 / 24, 0.0), (6, 1))
-    )
-    assert increments[6, 0] > 0 and increments[6, 1] < 0
-    assert increments[7:, 0] == pytest.approx(np.full(17, .35 / 24))
-    assert increments[7:, 1] == pytest.approx(np.zeros(17))
-    assert points[-1, 0] > .65 and points[-1, 1] < -.35
-    with pytest.raises(ValueError, match="canonical"):
-        staged_cable_boundaries((.4, -.25, .68), (0, 1, 0), cfg)
+    assert lengths == pytest.approx(np.full(96, 2.0 / 96))
+    assert points[0] == pytest.approx((.55, -.25637, .6840900001))
+    assert points[-1, 2] == pytest.approx(.004)
+    assert np.count_nonzero(np.isclose(points[:, 2], .004, atol=1e-10)) >= 10
+    assert report["cable_staging"] == {
+        "layout": "tabletop slack, table-edge drop, and floor-contact tail",
+        "table_contact": True, "floor_contact": True, "tail_free": True,
+        "auxiliary_tray": False,
+    }

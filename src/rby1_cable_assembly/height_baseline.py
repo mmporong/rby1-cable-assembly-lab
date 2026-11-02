@@ -219,13 +219,13 @@ def _run(
     if set(runtime_reports) != {"scene", "controller", "overrides"}:
         raise RuntimeError("height runtime reports were not captured")
     scene_report = runtime_reports["scene"]
-    nest_provenance = verified_file_provenance(
-        scene_report["nest_source_path"],
-        scene_report["nest_source_sha256_before"],
-        "nest source",
+    table_provenance = verified_file_provenance(
+        scene_report["table_source_path"],
+        scene_report["table_source_sha256_before"],
+        "table source",
     )
-    scene_report["nest_source_sha256_after"] = nest_provenance["sha256_after"]
-    scene_report["nest_source_immutable"] = nest_provenance["immutable"]
+    scene_report["table_source_sha256_after"] = table_provenance["sha256_after"]
+    scene_report["table_source_immutable"] = table_provenance["immutable"]
     runtime_reports["layout_config"] = verified_file_provenance(
         layout_path,
         layout_sha256_before,

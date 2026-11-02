@@ -1,4 +1,4 @@
-"""Runtime-only fixtures and SimReady bench for one admitted height candidate."""
+"""Runtime SimReady tabletop for one admitted height candidate."""
 
 from __future__ import annotations
 
@@ -12,35 +12,12 @@ import numpy as np
 
 from .assets import EXPECTED_SIMREADY, file_sha256, usd_subtree_counts, validate_runtime_source_counts
 from .height_task import HeightCase
-from .physical_cable import PhysicalCableConfig
-from .scene import _cube, _hide_collision_only_geometry, _reference, load_scene_config
+from .physical_cable import PhysicalCableConfig, tabletop_floor_boundaries
+from .scene import _hide_collision_only_geometry, _reference, load_scene_config
 
 
-NEST_PARTS = ("pickup_nest", "pickup_nest_plate", "pickup_locator_left",
-              "pickup_locator_right", "pickup_locator_front")
-HEIGHT_BENCH_X_SHIFT_M = 0.075
+HEIGHT_BENCH_X_SHIFT_M = 0.15
 HEIGHT_BENCH_LOCAL_X_SCALE = 0.9
-MINIMUM_SUPPORT_FOOTPRINT_MARGIN_M = 0.009
-CABLE_STRAIGHT_EXIT_LINK_COUNT = 6
-
-
-def staged_cable_boundaries(anchor, exit_direction, config: PhysicalCableConfig) -> np.ndarray:
-    """Lay the free tail toward +X on a physical tray, without constraining it."""
-    anchor = np.asarray(anchor, dtype=np.float64)
-    exit_direction = np.asarray(exit_direction, dtype=np.float64)
-    if anchor.shape != (3,) or not np.isfinite(anchor).all() or not np.allclose(exit_direction, (0, -1, 0), atol=1e-8):
-        raise ValueError("height cable staging requires a finite anchor and canonical -Y exit")
-    points = [anchor.copy()]
-    side = np.asarray((1.0, 0.0, 0.0))
-    for index in range(config.link_count):
-        if index < CABLE_STRAIGHT_EXIT_LINK_COUNT:
-            blend = 0.0
-        else:
-            blend = min((index - CABLE_STRAIGHT_EXIT_LINK_COUNT + 1) / 2.0, 1.0)
-        direction = (1 - blend) * exit_direction + blend * side
-        direction /= np.linalg.norm(direction)
-        points.append(points[-1] + config.segment_length_m * direction)
-    return np.asarray(points)
 
 
 @dataclass
@@ -53,10 +30,10 @@ class RuntimeBench:
     def describe(self) -> dict[str, Any]:
         result = deepcopy(self.report)
         after = file_sha256(self.source_table_path)
-        result["nest_source_sha256_after"] = after
-        result["nest_source_immutable"] = self.source_table_sha256 == after
-        if not result["nest_source_immutable"]:
-            raise RuntimeError("source pickup nest changed during the rollout")
+        result["table_source_sha256_after"] = after
+        result["table_source_immutable"] = self.source_table_sha256 == after
+        if not result["table_source_immutable"]:
+            raise RuntimeError("source table changed during the rollout")
         return result
 
 
@@ -82,7 +59,7 @@ def prepare_runtime_bench(stage, env_root: str, case: HeightCase, *,
     source_sha = file_sha256(source)
     origin = UsdGeom.Xformable(stage.GetPrimAtPath(env_root)).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
     if Gf.GetLength(origin.ExtractTranslation()) > 1e-9:
-        raise ValueError("height fixtures require the single environment at world origin")
+        raise ValueError("tabletop scene requires the single environment at world origin")
     root = f"{env_root}/HeightFixtures"
     bench_path = f"{root}/SimReadyBench"
     bench_uri = bench_asset or EXPECTED_SIMREADY["isaac_seattle_lab_table"]["verified_url"]
@@ -97,11 +74,8 @@ def prepare_runtime_bench(stage, env_root: str, case: HeightCase, *,
     if not scale.IsValid():
         scale = UsdGeom.Xformable(bench).AddScaleOp(UsdGeom.XformOp.PrecisionDouble).GetAttr()
     configured_bench_scale = tuple(config["simready"]["table_scale_xyz"])
-    runtime_bench_scale = (
-        HEIGHT_BENCH_LOCAL_X_SCALE,
-        configured_bench_scale[1],
-        configured_bench_scale[2],
-    )
+    runtime_bench_scale = [HEIGHT_BENCH_LOCAL_X_SCALE, configured_bench_scale[1],
+                           configured_bench_scale[2]]
     scale.Set(Gf.Vec3d(*runtime_bench_scale))
     counts = usd_subtree_counts(stage, bench_path)
     if counts["meshes"] <= 0 or counts["active_colliders"] <= 0:
@@ -114,134 +88,46 @@ def prepare_runtime_bench(stage, env_root: str, case: HeightCase, *,
     cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_, UsdGeom.Tokens.proxy])
     box = cache.ComputeWorldBound(collision_root).ComputeAlignedBox()
     translation = bench.GetAttribute("xformOp:translate")
+    initial_height = float(box.GetMax()[2] - box.GetMin()[2])
+    if not math.isfinite(initial_height) or initial_height <= 0:
+        raise RuntimeError("runtime bench collider has invalid vertical extent")
+    runtime_bench_scale[2] *= case.table_top_world_m / initial_height
+    scale.Set(Gf.Vec3d(*runtime_bench_scale))
+    cache.Clear()
+    box = cache.ComputeWorldBound(collision_root).ComputeAlignedBox()
     xyz = list(translation.Get())
-    xyz[2] -= box.GetMin()[2]
+    xyz[2] -= float(box.GetMin()[2])
     translation.Set(Gf.Vec3d(*xyz))
     cache.Clear()
     box = cache.ComputeWorldBound(collision_root).ComputeAlignedBox()
     if abs(box.GetMin()[2]) > 1e-6:
         raise RuntimeError("runtime bench collider is not on the ground plane")
     bench_top = float(box.GetMax()[2])
+    if abs(bench_top - case.table_top_world_m) > 2e-5:
+        raise RuntimeError("runtime bench top does not match the selected common table height")
+    for top in (case.plug_support_top_world_m, case.adapter_support_top_world_m):
+        if abs(top[2] - bench_top) > 2e-5:
+            raise RuntimeError("part surface does not match the physical bench top")
+        if not (float(box.GetMin()[0]) < top[0] < float(box.GetMax()[0])
+                and float(box.GetMin()[1]) < top[1] < float(box.GetMax()[1])):
+            raise RuntimeError("part surface position is outside the physical bench footprint")
 
-    colors = {"Plug": tuple(config["appearance"]["graphite_rgb"]),
-              "Adapter": tuple(config["appearance"]["blue_rgb"]),
-              "Assembly": tuple(config["appearance"]["graphite_rgb"])}
-    source_stage = Usd.Stage.Open(str(source))
-    source_cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_, UsdGeom.Tokens.proxy])
-    new_plug = [*case.plug_support_top_world_m[:2],
-                case.plug_support_top_world_m[2] + float(frozen_task["plug"]["shaft_height_m"]) / 2]
-    # The frozen task mapping already contains the new position.  Recover the
-    # nominal nest reference from the verified source cube geometry instead.
-    nest_prim = source_stage.GetPrimAtPath("/Table/pickup_nest")
-    if not nest_prim.IsValid():
-        raise RuntimeError("verified source table lacks its pickup nest")
-    nest_box = source_cache.ComputeWorldBound(nest_prim).ComputeAlignedBox()
-    nominal_plug_z = float(nest_box.GetMax()[2]) + float(frozen_task["plug"]["shaft_height_m"]) / 2
-    # Source locator geometry may offset the nose pad along Y.  The canonical
-    # nominal root is stored in the source task overlay before mutation.
-    nominal = frozen_task["height_runtime_overlay"]["nominal_plug_initial_position_m"]
-    if abs(nominal_plug_z - float(nominal[2])) > 2e-5:
-        raise RuntimeError("source nest top and nominal plug underside disagree")
-    delta = [new_plug[i] - float(nominal[i]) for i in range(3)]
-    nest_root = UsdGeom.Xform.Define(stage, root + "/PlugSupport/Nest")
-    nest_root.AddTranslateOp().Set(Gf.Vec3d(*delta))
-    nest_paths = []
-    for name in NEST_PARTS:
-        original = source_stage.GetPrimAtPath(f"/Table/{name}")
-        if not original.IsValid() or not original.HasAPI(UsdPhysics.CollisionAPI):
-            raise RuntimeError("required source nest collider missing: " + name)
-        path = root + "/PlugSupport/Nest/" + name
-        prim = stage.DefinePrim(path)
-        prim.GetReferences().AddReference(Sdf.Reference(str(source), f"/Table/{name}"))
-        nest_paths.append(path)
-    cache.Clear()
-    actual_pad = cache.ComputeWorldBound(stage.GetPrimAtPath(nest_paths[0])).ComputeAlignedBox()
-    if abs(actual_pad.GetMax()[2] - case.plug_support_top_world_m[2]) > 2e-5:
-        raise RuntimeError("runtime plug pad top does not match the selected case")
-    nest_bottom = min(cache.ComputeWorldBound(stage.GetPrimAtPath(p)).ComputeAlignedBox().GetMin()[2] for p in nest_paths)
-    x, y = case.plug_support_top_world_m[:2]
-    if nest_bottom <= bench_top:
-        raise ValueError("plug nest is below the bench top")
-    _cube(stage, root + "/PlugSupport/Column", (x, y, (bench_top + nest_bottom) / 2),
-          (0.025, 0.025, nest_bottom - bench_top), colors["Plug"])
-    for name, top in (("Adapter", case.adapter_support_top_world_m),):
-        x, y, z = top
-        if z <= bench_top:
-            raise ValueError("part support is below the bench top")
-        # Rear-center rail leaves both sides free for the parallel gripper.
-        _cube(stage, f"{root}/{name}/Rail", (x, y + 0.01, (bench_top + z) / 2),
-              (0.012, 0.044, z - bench_top), colors[name])
-    cable_anchor = np.asarray(new_plug) + np.asarray((0.0, -0.01637, 0.0005))
-    cable_config = PhysicalCableConfig(table_top_z_m=case.plug_support_top_world_m[2])
-    layout = staged_cable_boundaries(cable_anchor, (0, -1, 0), cable_config)
-    tail = layout[6:]
-    minimum, maximum = tail.min(axis=0), tail.max(axis=0)
-    tray_center = (minimum + maximum) / 2
-    tray_top, slab = case.plug_support_top_world_m[2], 0.015
-    tray_size = (float(maximum[0] - minimum[0] + 0.02), 0.05, slab)
-    _cube(stage, root + "/CableTray/Top", (float(tray_center[0]), float(tray_center[1]), tray_top - slab / 2),
-          tray_size, colors["Plug"])
-    # The first links leave the connector toward -Y.  Keep the free tail from
-    # rolling over that observed edge while leaving it unconstrained and easy
-    # to lift out of the staging tray.
-    tray_lip_height, tray_lip_thickness = 0.008, 0.004
-    tray_negative_y_edge = float(tray_center[1]) - tray_size[1] / 2
-    _cube(stage, root + "/CableTray/NegativeYRetainingLip",
-          (float(tray_center[0]), tray_negative_y_edge - tray_lip_thickness / 2,
-           tray_top + tray_lip_height / 2),
-          (tray_size[0], tray_lip_thickness, tray_lip_height), colors["Plug"])
-    if not box.GetMin()[0] < tray_center[0] < box.GetMax()[0] or not box.GetMin()[1] < tray_center[1] < box.GetMax()[1]:
-        raise RuntimeError("cable staging column is outside the physical bench footprint")
-    _cube(stage, root + "/CableTray/Column", (float(tray_center[0]), float(tray_center[1]), (bench_top + tray_top - slab) / 2),
-          (0.035, 0.035, tray_top - slab - bench_top), colors["Plug"])
-    guide_width = 0.0036
-    for index in range(6):
-        start, end = layout[index], layout[index + 1]
-        center = (start + end) / 2
-        direction = end - start
-        height = tray_top - bench_top
-        guide = UsdGeom.Cube.Define(stage, f"{root}/CableGuide/Rail_{index:02d}")
-        guide.CreateSizeAttr(1.0)
-        guide.AddTranslateOp().Set(Gf.Vec3d(float(center[0]), float(center[1]), (bench_top + tray_top) / 2))
-        guide.AddRotateZOp().Set(math.degrees(math.atan2(direction[1], direction[0])))
-        guide.AddScaleOp().Set(Gf.Vec3f(cable_config.segment_length_m, guide_width, height))
-        guide.CreateDisplayColorAttr().Set([Gf.Vec3f(*colors["Plug"])])
-        UsdPhysics.CollisionAPI.Apply(guide.GetPrim())
-    support_paths = [
-        root + "/PlugSupport/Column",
-        root + "/Adapter/Rail",
-        root + "/CableTray/Column",
-        *(f"{root}/CableGuide/Rail_{index:02d}" for index in range(6)),
-    ]
-    support_base_bounds = {}
-    support_margins = []
-    cache.Clear()
-    for path in support_paths:
-        support_box = cache.ComputeWorldBound(stage.GetPrimAtPath(path)).ComputeAlignedBox()
-        support_min, support_max = support_box.GetMin(), support_box.GetMax()
-        if abs(float(support_min[2]) - bench_top) > 2e-5:
-            raise RuntimeError("height fixture support does not begin on the physical bench top")
-        margins = (
-            float(support_min[0] - box.GetMin()[0]),
-            float(box.GetMax()[0] - support_max[0]),
-            float(support_min[1] - box.GetMin()[1]),
-            float(box.GetMax()[1] - support_max[1]),
-        )
-        if min(margins) < MINIMUM_SUPPORT_FOOTPRINT_MARGIN_M:
-            raise RuntimeError("height fixture support base is outside the admitted bench footprint margin")
-        support_margins.extend(margins)
-        support_base_bounds[path] = {
-            "minimum_world_m": list(support_min),
-            "maximum_world_m": list(support_max),
-            "footprint_margins_m": list(margins),
-        }
+    overlay = frozen_task["height_runtime_overlay"]
+    cable_config = PhysicalCableConfig(**overlay["cable_model"], table_top_z_m=bench_top)
+    plug_position = np.asarray(overlay["plug_initial_position_m"], dtype=np.float64)
+    plug_local_anchor = np.asarray(overlay["plug_local_cable_anchor_m"], dtype=np.float64)
+    cable_anchor = plug_position + plug_local_anchor
+    layout = tabletop_floor_boundaries(
+        cable_anchor, (0.0, -1.0, 0.0), cable_config,
+        table_bounds_min=tuple(box.GetMin()), table_bounds_max=tuple(box.GetMax()), floor_z_m=0.0,
+    )
     material = UsdShade.Material.Define(stage, root + "/FixturePhysicsMaterial")
     physics_material = UsdPhysics.MaterialAPI.Apply(material.GetPrim())
     contact = frozen_task["contact"]
     physics_material.CreateStaticFrictionAttr(float(contact["static_friction"]))
     physics_material.CreateDynamicFrictionAttr(float(contact["dynamic_friction"]))
     physics_material.CreateRestitutionAttr(float(contact["restitution"]))
-    colliders = _colliders(stage, root)
+    colliders = _colliders(stage, bench_path)
     for prim in colliders:
         prim.AddAppliedSchema("PhysxCollisionAPI")
         prim.CreateAttribute("physxCollision:contactOffset", Sdf.ValueTypeNames.Float).Set(float(contact["contact_offset_m"]))
@@ -259,31 +145,19 @@ def prepare_runtime_bench(stage, env_root: str, case: HeightCase, *,
         "bench_configured_position_world_m": list(configured_bench_position),
         "bench_runtime_x_shift_m": HEIGHT_BENCH_X_SHIFT_M,
         "bench_collision_min_world_m": list(box.GetMin()), "bench_collision_max_world_m": list(box.GetMax()),
-        "fixture_support_base_bounds": support_base_bounds,
-        "fixture_support_minimum_footprint_margin_m": min(support_margins),
-        "fixture_support_required_footprint_margin_m": MINIMUM_SUPPORT_FOOTPRINT_MARGIN_M,
-        "plug_nest_top_world_m": float(actual_pad.GetMax()[2]),
-        "nest_source_path": str(source), "nest_source_sha256_before": source_sha,
-        "nest_source_prims": [f"/Table/{p}" for p in NEST_PARTS],
+        "table_source_path": str(source), "table_source_sha256_before": source_sha,
         "static_contact_parameters": deepcopy(contact),
-        "support_design": "source plug nest, narrow adapter supply rail, and cable staging",
+        "support_design": "parts rest on the common SimReady tabletop without auxiliary supports",
+        "auxiliary_support_prim_paths": [],
         "assembly_target_support": "free_space_no_static_rail_adapter_remains_held_by_gripper",
         "assembly_target_world_m": list(case.assembly_frame_origin_world_m),
-        "cable_staging": {"layout": "canonical -Y exit remains straight for six links before +X turn",
-                          "straight_exit_link_count": CABLE_STRAIGHT_EXIT_LINK_COUNT,
-                          "tray_supports_from_boundary_index": 6,
-                          "tray_size_m": list(tray_size), "tray_top_world_m": tray_top,
-                          "tray_center_xy_world_m": tray_center[:2].tolist(),
-                          "negative_y_retaining_lip": {
-                              "height_m": tray_lip_height,
-                              "thickness_m": tray_lip_thickness,
-                              "inner_edge_y_world_m": tray_negative_y_edge,
-                              "constraint": False,
-                          },
-                          "near_connector_guide_rail_width_m": guide_width,
-                          "near_connector_supported_segment_count": 6,
-                          "tail_free": True, "constraint_to_tray": False},
-        "cable_initial_reference_plane_z_m": case.plug_support_top_world_m[2],
+        "cable_config": deepcopy(overlay["cable_model"]),
+        "cable_boundaries_world_m": layout.tolist(),
+        "plug_local_cable_anchor_m": plug_local_anchor.tolist(),
+        "cable_staging": {"layout": "tabletop slack, table-edge drop, and floor-contact tail",
+                          "table_contact": True, "floor_contact": True,
+                          "tail_free": True, "auxiliary_tray": False},
+        "cable_initial_reference_plane_z_m": bench_top,
         "static_fixtures_move_during_episode": False,
         "simulation_design_assumptions": True,
     })
@@ -295,7 +169,14 @@ def make_height_scene_env_type(base_cls: type, case: HeightCase) -> type:
 
     class HeightSceneEnv(base_cls):
         def height_cable_initial_boundaries(self, anchor, exit_direction, config):
-            return staged_cable_boundaries(anchor, exit_direction, config)
+            expected = PhysicalCableConfig(**case.cable_model, table_top_z_m=case.table_top_world_m)
+            actual_model = (config.link_count, config.total_length_m, config.radius_m,
+                            config.total_mass_kg, config.table_top_z_m)
+            expected_model = (expected.link_count, expected.total_length_m, expected.radius_m,
+                              expected.total_mass_kg, expected.table_top_z_m)
+            if actual_model != expected_model:
+                raise ValueError("runtime cable configuration differs from the selected tabletop case")
+            return np.asarray(self._height_scene.report["cable_boundaries_world_m"], dtype=np.float64)
 
         def _extra_forbidden_static_filters(self):
             return self._height_scene.collider_paths

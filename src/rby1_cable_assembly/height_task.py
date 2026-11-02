@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import asdict, dataclass
+import json
 import math
 from pathlib import Path
 from typing import Any
 
 from .height_controller import LEGACY_PREGRASP_KEYS
+from .assets import EXPECTED_FILES, file_sha256
 from .layouts import generate_manifest, load_config
 
 
@@ -20,6 +22,15 @@ class HeightCase:
     adapter_support_top_world_m: tuple[float, float, float]
     assembly_frame_origin_world_m: tuple[float, float, float]
     pregrasp_clearance_m: float
+    cable_model: dict[str, Any] | None = None
+
+    @property
+    def table_top_world_m(self) -> float:
+        plug_z = self.plug_support_top_world_m[2]
+        adapter_z = self.adapter_support_top_world_m[2]
+        if not math.isclose(plug_z, adapter_z, rel_tol=0.0, abs_tol=1.0e-12):
+            raise ValueError("tabletop task requires plug and adapter on one common surface")
+        return plug_z
 
 
 def select_height_case(config_path: str | Path, *, case_id: str | None = None,
@@ -42,16 +53,24 @@ def select_height_case(config_path: str | Path, *, case_id: str | None = None,
                       tuple(layout["plug_support_top_world_m"]),
                       tuple(layout["adapter_support_top_world_m"]),
                       tuple(layout["assembly_frame_origin_world_m"]),
-                      float(layout["pregrasp_clearance_m"]))
+                      float(layout["pregrasp_clearance_m"]),
+                      deepcopy(load_config(config_path)["cable_model"]))
 
 
 def derive_case_overrides(case: HeightCase, frozen_task: dict[str, Any]) -> dict[str, Any]:
     if frozen_task.get("task_id") != "rj45-v1":
         raise ValueError("height overlays require the verified RJ45 task")
-    plug_half_height = float(frozen_task["plug"]["shaft_height_m"]) / 2
-    socket_half_height = float(frozen_task["socket"]["outer_height_m"]) / 2
-    if not all(math.isfinite(x) and x > 0 for x in (plug_half_height, socket_half_height)):
-        raise ValueError("source collider dimensions are invalid")
+    geometry_path = Path(__file__).parents[2] / "configs/connector_geometry.json"
+    geometry = json.loads(geometry_path.read_text(encoding="utf-8"))
+    for name in ("plug", "socket"):
+        record = geometry[name]
+        if (record["unit"] != "m" or record["valid_for"]["sha256"] != EXPECTED_FILES[name][1]
+                or len(record["value"]) != 2 or not all(math.isfinite(v) for v in record["value"])
+                or record["value"][0] >= record["value"][1]):
+            raise ValueError("connector geometry provenance does not match the frozen asset")
+    plug_collider_min_z_m = geometry["plug"]["value"][0]
+    socket_collider_min_z_m = geometry["socket"]["value"][0]
+    initial_surface_clearance_m = 0.0001
     controller = frozen_task["controller"]
     initial_arm = controller["initial_clearance_joint_positions_rad"]
     if len(initial_arm) != 7:
@@ -62,10 +81,19 @@ def derive_case_overrides(case: HeightCase, frozen_task: dict[str, Any]) -> dict
     return {
         "case": asdict(case),
         "nominal_plug_initial_position_m": list(frozen_task["plug"]["initial_position_m"]),
-        "plug_initial_position_m": [*case.plug_support_top_world_m[:2], case.plug_support_top_world_m[2] + plug_half_height],
-        "socket_initial_position_m": [*case.adapter_support_top_world_m[:2], case.adapter_support_top_world_m[2] + socket_half_height],
+        "plug_initial_position_m": [*case.plug_support_top_world_m[:2],
+                                    case.table_top_world_m - plug_collider_min_z_m + initial_surface_clearance_m],
+        "socket_initial_position_m": [*case.adapter_support_top_world_m[:2],
+                                      case.adapter_support_top_world_m[2] - socket_collider_min_z_m
+                                      + initial_surface_clearance_m],
         "assembly_socket_goal_m": list(case.assembly_frame_origin_world_m),
-        "cable_reference_plane_z_m": case.plug_support_top_world_m[2],
+        "cable_reference_plane_z_m": case.table_top_world_m,
+        "cable_model": deepcopy(case.cable_model),
+        "plug_local_cable_anchor_m": [0.0, -0.01637, sum(geometry["plug"]["value"]) / 2],
+        "scene_mode": "common_tabletop_floor_cable",
+        "part_collider_local_min_z_m": {"plug": plug_collider_min_z_m,
+                                         "socket": socket_collider_min_z_m},
+        "initial_surface_clearance_m": initial_surface_clearance_m,
         "pregrasp_clearance_m": case.pregrasp_clearance_m,
         "removed_controller_keys": sorted(LEGACY_PREGRASP_KEYS.intersection(controller)),
         "height_coupled_ik": {
@@ -76,9 +104,10 @@ def derive_case_overrides(case: HeightCase, frozen_task: dict[str, Any]) -> dict
             "workspace_torso_1_upper_rad": 0.94,
             "preferred_joint_positions_rad": preferred,
         },
-        "dimension_source": "verified generated collider geometry and frozen task dimensions",
-        "assembly_height_semantics": "adapter root goal; center support top is root Z minus adapter half height",
-        "cable_plane_semantics": "initial slack layout reference at plug support top; not the global bench top",
+        "dimension_source": "verified generated collider geometry local bounds",
+        "connector_geometry_provenance": {"path": str(geometry_path), "sha256": file_sha256(geometry_path)},
+        "assembly_height_semantics": "adapter root goal above the common tabletop",
+        "cable_plane_semantics": "initial cable contacts the tabletop and ground plane",
     }
 
 

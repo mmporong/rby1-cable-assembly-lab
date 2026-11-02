@@ -351,7 +351,7 @@
       "only_nonzero_forbidden_robot_body": "link_torso_1",
       "both_end_effectors_approached_above_supply_positions": true,
       "plug_and_cable_stable_until_termination": true,
-      "sampled_max_joint_anchor_gap_m": 0.000012586838012873317,
+      "sampled_max_joint_anchor_gap_m": 1.2586838012873317e-05,
       "contact_counterpart_inference": {
         "inferred_counterpart": "workbench_edge",
         "basis": "rollout_video_and_force_reaction_direction",
@@ -563,7 +563,7 @@
         "applied_torso_1_max_rad": 0.9146286845207214,
         "measured_torso_1_max_rad": 0.9401878118515015,
         "measured_torso_0_range_rad": [
-          -0.000013449266589304898,
+          -1.3449266589304898e-05,
           0.20597237348556519
         ],
         "within_conditional_fk_sweep_roll_range": true
@@ -682,7 +682,7 @@
         "applied_torso_1_max_rad": 0.9148315787315369,
         "measured_torso_1_max_rad": 0.9401798844337463,
         "measured_torso_0_range_rad": [
-          -0.00004105488915229216,
+          -4.105488915229216e-05,
           0.20596763491630554
         ],
         "within_conditional_fk_sweep_roll_range": true
@@ -727,7 +727,7 @@
       "grasp_both": true,
       "external_forbidden_contact_load_peak_n": 0.0,
       "actual_lateral_error_m": 0.0003500616585370153,
-      "align_lateral_threshold_m": 0.000075,
+      "align_lateral_threshold_m": 7.5e-05,
       "actual_depth_m": -0.006637271959334612,
       "actual_orientation_error_rad": 0.0024755678605288267,
       "alignment_success": false,
@@ -746,7 +746,7 @@
         "window_start_s": 89.00000762939453,
         "window_end_s": 94.00000762939453,
         "mean_predicted_task_delta_from_command_norm": 0.003441199332727957,
-        "mean_predicted_task_delta_from_measured_joint_delta_norm": 0.00003354365200127669,
+        "mean_predicted_task_delta_from_measured_joint_delta_norm": 3.354365200127669e-05,
         "measured_to_command_ratio": 0.009747663171457576,
         "finding": "held_raw_boundary_delta_was_subtracted_as_task_motion_before_free_axis_resolve_despite_negligible_measured_motion"
       },
@@ -1145,7 +1145,7 @@
         "cause": "runner_treated_dynamic_safe_z_as_if_full_xyz_were_latched",
         "latched_xy_max_abs_drift_m": 0.0,
         "latched_quaternion_component_max_abs_drift": 0.0,
-        "dynamic_safe_z_max_abs_drift_m": 0.0000011920928955078125
+        "dynamic_safe_z_max_abs_drift_m": 1.1920928955078125e-06
       },
       "original_runner_artifact_completed": false,
       "underlying_task_failure_is_valid": true,
@@ -1387,5 +1387,52 @@
     },
     "external_runtime_integrity_scope": "recorded manifest and independently fetched top-layer SHA; nested mesh/collider composition checked at runtime; dependency bytes are not fully pinned",
     "binaries_committed": false
+  },
+  "tabletop_floor_scene_v2": {
+    "task_id": "rby1-tabletop-cable-mating-v2",
+    "layout_config": "configs/task.json",
+    "layout_config_file_sha256": "eca6b746f1aef808c3a172a6a8f5e2cb194aa46909eaa656ed2ba9378783bdba",
+    "connector_geometry_provenance": "configs/connector_geometry.json",
+    "connector_geometry_file_sha256": "11b7e5bd28b56e196cea07da71f9f3040b92eebf99eebb93c37a837d61f68c35",
+    "bench_top_heights_m": [
+      0.68,
+      0.75,
+      0.82
+    ],
+    "part_surface": "common_tabletop_no_auxiliary_supports",
+    "cable_model": {
+      "link_count": 96,
+      "total_length_m": 2.0,
+      "diameter_m": 0.008,
+      "total_mass_kg": 0.06,
+      "parameters": "uncalibrated_simulation_design_assumptions"
+    },
+    "cpu_validation": {
+      "test_count": 148,
+      "status": "passed",
+      "scope": [
+        "deterministic_nine_layout_proposals",
+        "frozen_CAD_SHA_and_enabled_collider_bounds",
+        "all_nine_case_part_undersides_tabletop_plus_0.1mm",
+        "grounded_bench_and_no_auxiliary_supports",
+        "exact_link_lengths_nonadjacent_clearance_and_initial_floor_tail",
+        "runtime_cable_config_and_ground_filtered_force_reporting_contract"
+      ],
+      "independent_verifier": "implementation_and_CPU_PASS_E2E_PARTIAL"
+    },
+    "isaac_validation": {
+      "status": "blocked_before_runtime_launch",
+      "remote_instance_id": "pyf1b9s0a",
+      "remote_status": "FAILURE",
+      "remote_health": "UNHEALTHY",
+      "remote_shell": "NOT READY",
+      "safe_start_retry": "Internal Server Error",
+      "local_gpu": "NVML driver/library version mismatch",
+      "new_render_generated": false,
+      "gravity_floor_contact_verified": false,
+      "floor_contact_after_pickup_verified": false,
+      "full_task_success": null
+    },
+    "supersedes_default_scene_only": "previous_nominal_and_height_results_are_legacy_0.35m_support_scene_records_unchanged"
   }
 }
