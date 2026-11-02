@@ -7,16 +7,23 @@ import numpy as np
 import pytest
 
 from rby1_cable_assembly.height_controller import (
+    ARM_DOF,
+    CLEARANCE_POSTURE_TOLERANCE_RAD,
     CONTROLLED_DOF,
     TASK_DOF,
+    bounded_posture_targets,
     bounded_joint_targets,
+    clearance_posture_mask,
     coupled_control_mask,
+    controller_motion_snapshot,
     controller_state_snapshot,
     controller_config,
     controlled_joint_ids,
     coupled_dls_step,
     initial_clearance_joint_positions,
     stack_bimanual_jacobian,
+    vertical_lift_mask,
+    vertical_only_twist,
 )
 from rby1_cable_assembly.height_baseline import _arguments, case_report, rewrite_height_report
 
@@ -159,7 +166,9 @@ def test_coupled_dls_reports_actual_scale_headroom_and_singular_value():
 
 def test_controller_state_keeps_uncomputed_coupled_fields_none_during_lift():
     state = controller_state_snapshot(
+        clearance_posture_reached=np.asarray([False]),
         pregrasp_lift_reached=np.asarray([False]),
+        vertical_lift_active=np.asarray([False]),
         coupled_control_active=np.asarray([False]),
         controlled_joint_current=np.zeros((1, CONTROLLED_DOF)),
         controlled_joint_targets=np.ones((1, CONTROLLED_DOF)),
@@ -167,12 +176,58 @@ def test_controller_state_keeps_uncomputed_coupled_fields_none_during_lift():
     )
     assert state["controlled_joint_current_rad"].shape == (1, CONTROLLED_DOF)
     assert state["controlled_joint_targets_rad"].shape == (1, CONTROLLED_DOF)
+    assert state["clearance_posture_reached"].tolist() == [False]
+    assert state["vertical_lift_active"].tolist() == [False]
     assert state["minimum_position_headroom_rad"] is None
     assert state["minimum_position_headroom_joint_index"] is None
     assert state["common_scale"] is None
     assert state["jacobian_minimum_singular_value"] is None
     assert state["joint_limit_recovery_active"] is None
     assert state["outward_saturated_joint_count"] is None
+
+
+def test_motion_snapshot_compares_commanded_and_measured_jacobian_motion():
+    jacobian = np.zeros((1, TASK_DOF, CONTROLLED_DOF), dtype=np.float64)
+    jacobian[:, :, :TASK_DOF] = np.eye(TASK_DOF)
+    commanded = np.zeros((1, CONTROLLED_DOF), dtype=np.float64)
+    commanded[0, 0] = 0.02
+    before = np.zeros((1, CONTROLLED_DOF), dtype=np.float64)
+    after = before.copy()
+    after[0, 0] = 0.012
+    before_ee = np.zeros((1, 2, 3), dtype=np.float64)
+    after_ee = before_ee.copy()
+    after_ee[0, 0, 0] = 0.011
+    motion = controller_motion_snapshot(
+        {
+            "desired_twist": np.ones((1, TASK_DOF)),
+            "jacobian": jacobian,
+            "commanded_joint_delta": commanded,
+            "gravity_torque": np.full((1, CONTROLLED_DOF), 2.0),
+            "gravity_position_bias": np.full((1, CONTROLLED_DOF), 0.001),
+            "joint_current_before": before,
+            "ee_position_before": before_ee,
+        },
+        joint_current_after=after,
+        ee_position_after=after_ee,
+        ee_rotation_delta=np.zeros((1, 2, 3)),
+    )
+    assert motion["predicted_task_delta_from_command"][0, 0] == pytest.approx(0.02)
+    assert motion["measured_joint_delta_rad"][0, 0] == pytest.approx(0.012)
+    assert motion["predicted_task_delta_from_measured_joint_delta"][0, 0] == pytest.approx(0.012)
+    assert motion["actual_ee_position_delta_m"][0, 0, 0] == pytest.approx(0.011)
+    assert motion["gravity_position_bias_rad"][0, 0] == pytest.approx(0.001)
+
+
+def test_motion_snapshot_keeps_all_unmeasured_fields_none():
+    assert all(
+        value is None
+        for value in controller_motion_snapshot(
+            None,
+            joint_current_after=np.zeros((1, CONTROLLED_DOF)),
+            ee_position_after=np.zeros((1, 2, 3)),
+            ee_rotation_delta=np.zeros((1, 2, 3)),
+        ).values()
+    )
 
 
 def test_stationary_joint_at_limit_does_not_freeze_other_joints():
@@ -286,16 +341,52 @@ def test_initial_clearance_rejects_missing_invalid_or_nonfinite_postures(value):
         initial_clearance_joint_positions(controller)
 
 
-def test_coupled_control_waits_for_measured_pregrasp_lift():
-    phases = np.asarray([0, 0, 1, 3, 4])
-    lift_reached = np.asarray([False, True, False, False, True])
+def test_clearance_posture_requires_both_measured_arms_within_three_milliradians():
+    target = np.asarray([0.7, 0.0, 0.0, -2.1, 0.0, 1.4, 0.0])
+    arms = np.tile(target, (2, 2, 1))
+    arms[0, 0, 3] += CLEARANCE_POSTURE_TOLERANCE_RAD - 1.0e-6
+    arms[1, 1, 3] += CLEARANCE_POSTURE_TOLERANCE_RAD + 1.0e-6
+    assert clearance_posture_mask(
+        arms, target, CLEARANCE_POSTURE_TOLERANCE_RAD
+    ).tolist() == [True, False]
+
+
+def test_bounded_posture_targets_preserve_measurement_and_step_to_clearance():
+    current = np.zeros((1, 2, ARM_DOF), dtype=np.float64)
+    original = current.copy()
+    target = np.asarray([0.7, 0.0, 0.0, -2.1, 0.0, 1.4, 0.0])
+    result = bounded_posture_targets(current, target, max_joint_delta_rad=0.005)
+    assert np.array_equal(current, original)
+    assert np.abs(result - current).max() == pytest.approx(0.005)
+    assert result[0, 0, 0] == pytest.approx(0.005)
+    assert result[0, 1, 3] == pytest.approx(-0.005)
+
+
+def test_clearance_gate_precedes_vertical_lift_and_coupled_approach():
+    phases = np.asarray([0, 0, 0, 1, 3, 4])
+    clearance_reached = np.asarray([False, True, True, False, False, True])
+    lift_reached = np.asarray([True, False, True, False, False, True])
     active = coupled_control_mask(
         phases,
-        lift_reached,
+        clearance_reached,
         pregrasp_phase=0,
         align_phase=3,
     )
-    assert active.tolist() == [False, True, True, True, False]
+    assert active.tolist() == [False, True, True, True, True, False]
+    assert vertical_lift_mask(
+        phases,
+        clearance_reached,
+        lift_reached,
+        pregrasp_phase=0,
+    ).tolist() == [False, True, False, False, False, False]
+
+
+def test_vertical_only_twist_removes_xy_and_rotation_for_both_hands():
+    twist = np.arange(24, dtype=np.float64).reshape(2, TASK_DOF)
+    result = vertical_only_twist(twist, np.asarray([True, False]))
+    assert result[0].tolist() == [0.0, 0.0, 2.0, 0.0, 0.0, 0.0,
+                                  0.0, 0.0, 8.0, 0.0, 0.0, 0.0]
+    assert np.array_equal(result[1], twist[1])
 
 
 def test_height_cli_case_selection_is_unambiguous(tmp_path):

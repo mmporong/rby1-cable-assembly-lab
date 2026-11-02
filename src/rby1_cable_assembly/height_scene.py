@@ -18,6 +18,8 @@ from .scene import _cube, _hide_collision_only_geometry, _reference, load_scene_
 
 NEST_PARTS = ("pickup_nest", "pickup_nest_plate", "pickup_locator_left",
               "pickup_locator_right", "pickup_locator_front")
+HEIGHT_BENCH_X_SHIFT_M = 0.075
+MINIMUM_SUPPORT_FOOTPRINT_MARGIN_M = 0.009
 
 
 def staged_cable_boundaries(anchor, exit_direction, config: PhysicalCableConfig) -> np.ndarray:
@@ -79,8 +81,13 @@ def prepare_runtime_bench(stage, env_root: str, case: HeightCase, *,
     root = f"{env_root}/HeightFixtures"
     bench_path = f"{root}/SimReadyBench"
     bench_uri = bench_asset or EXPECTED_SIMREADY["isaac_seattle_lab_table"]["verified_url"]
-    bench = _reference(stage, bench_path, bench_uri,
-                       tuple(config["simready"]["table_position_m"]))
+    configured_bench_position = tuple(config["simready"]["table_position_m"])
+    shifted_bench_position = (
+        configured_bench_position[0] + HEIGHT_BENCH_X_SHIFT_M,
+        configured_bench_position[1],
+        configured_bench_position[2],
+    )
+    bench = _reference(stage, bench_path, bench_uri, shifted_bench_position)
     scale = bench.GetAttribute("xformOp:scale")
     if not scale.IsValid():
         scale = UsdGeom.Xformable(bench).AddScaleOp(UsdGeom.XformOp.PrecisionDouble).GetAttr()
@@ -146,10 +153,7 @@ def prepare_runtime_bench(stage, env_root: str, case: HeightCase, *,
         raise ValueError("plug nest is below the bench top")
     _cube(stage, root + "/PlugSupport/Column", (x, y, (bench_top + nest_bottom) / 2),
           (0.025, 0.025, nest_bottom - bench_top), colors["Plug"])
-    socket_half = float(frozen_task["socket"]["outer_height_m"]) / 2
-    for name, top in (("Adapter", case.adapter_support_top_world_m),
-                      ("Assembly", (*case.assembly_frame_origin_world_m[:2],
-                                     case.assembly_frame_origin_world_m[2] - socket_half))):
+    for name, top in (("Adapter", case.adapter_support_top_world_m),):
         x, y, z = top
         if z <= bench_top:
             raise ValueError("part support is below the bench top")
@@ -192,6 +196,34 @@ def prepare_runtime_bench(stage, env_root: str, case: HeightCase, *,
         guide.AddScaleOp().Set(Gf.Vec3f(cable_config.segment_length_m, guide_width, height))
         guide.CreateDisplayColorAttr().Set([Gf.Vec3f(*colors["Plug"])])
         UsdPhysics.CollisionAPI.Apply(guide.GetPrim())
+    support_paths = [
+        root + "/PlugSupport/Column",
+        root + "/Adapter/Rail",
+        root + "/CableTray/Column",
+        *(f"{root}/CableGuide/Rail_{index:02d}" for index in range(6)),
+    ]
+    support_base_bounds = {}
+    support_margins = []
+    cache.Clear()
+    for path in support_paths:
+        support_box = cache.ComputeWorldBound(stage.GetPrimAtPath(path)).ComputeAlignedBox()
+        support_min, support_max = support_box.GetMin(), support_box.GetMax()
+        if abs(float(support_min[2]) - bench_top) > 2e-5:
+            raise RuntimeError("height fixture support does not begin on the physical bench top")
+        margins = (
+            float(support_min[0] - box.GetMin()[0]),
+            float(box.GetMax()[0] - support_max[0]),
+            float(support_min[1] - box.GetMin()[1]),
+            float(box.GetMax()[1] - support_max[1]),
+        )
+        if min(margins) < MINIMUM_SUPPORT_FOOTPRINT_MARGIN_M:
+            raise RuntimeError("height fixture support base is outside the admitted bench footprint margin")
+        support_margins.extend(margins)
+        support_base_bounds[path] = {
+            "minimum_world_m": list(support_min),
+            "maximum_world_m": list(support_max),
+            "footprint_margins_m": list(margins),
+        }
     material = UsdShade.Material.Define(stage, root + "/FixturePhysicsMaterial")
     physics_material = UsdPhysics.MaterialAPI.Apply(material.GetPrim())
     contact = frozen_task["contact"]
@@ -210,12 +242,19 @@ def prepare_runtime_bench(stage, env_root: str, case: HeightCase, *,
         "bench_asset": bench_uri, "canonical_simready": bench_asset is None,
         "resolved_bench_geometry": counts, "bench_translation_world_m": xyz,
         "bench_scale_xyz": config["simready"]["table_scale_xyz"],
+        "bench_configured_position_world_m": list(configured_bench_position),
+        "bench_runtime_x_shift_m": HEIGHT_BENCH_X_SHIFT_M,
         "bench_collision_min_world_m": list(box.GetMin()), "bench_collision_max_world_m": list(box.GetMax()),
+        "fixture_support_base_bounds": support_base_bounds,
+        "fixture_support_minimum_footprint_margin_m": min(support_margins),
+        "fixture_support_required_footprint_margin_m": MINIMUM_SUPPORT_FOOTPRINT_MARGIN_M,
         "plug_nest_top_world_m": float(actual_pad.GetMax()[2]),
         "nest_source_path": str(source), "nest_source_sha256_before": source_sha,
         "nest_source_prims": [f"/Table/{p}" for p in NEST_PARTS],
         "static_contact_parameters": deepcopy(contact),
-        "support_design": "source plug nest plus narrow adapter/assembly rails for finger clearance",
+        "support_design": "source plug nest, narrow adapter supply rail, and cable staging",
+        "assembly_target_support": "free_space_no_static_rail_adapter_remains_held_by_gripper",
+        "assembly_target_world_m": list(case.assembly_frame_origin_world_m),
         "cable_staging": {"layout": "canonical -Y exit turns toward +X in three links",
                           "tray_supports_from_boundary_index": 6,
                           "tray_size_m": list(tray_size), "tray_top_world_m": tray_top,

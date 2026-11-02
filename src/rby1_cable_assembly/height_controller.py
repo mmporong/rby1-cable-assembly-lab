@@ -17,6 +17,7 @@ import numpy as np
 CONTROLLED_DOF = 20
 TASK_DOF = 12
 ARM_DOF = 7
+CLEARANCE_POSTURE_TOLERANCE_RAD = 0.003
 LEGACY_PREGRASP_KEYS = frozenset(
     {
         "torso_work_joint_positions_rad",
@@ -116,9 +117,52 @@ def initial_clearance_joint_positions(
     return result
 
 
+def clearance_posture_mask(
+    arm_positions: Any,
+    target: Any,
+    tolerance_rad: float,
+):
+    """Require both measured seven-joint arms to reach the clearance posture."""
+
+    if not isinstance(tolerance_rad, (int, float)) or tolerance_rad <= 0:
+        raise ValueError("clearance posture tolerance must be positive")
+    if arm_positions.shape[-2:] != (2, ARM_DOF) or target.shape[-1:] != (ARM_DOF,):
+        raise ValueError("clearance posture requires B x 2 x 7 arms and seven targets")
+    error = arm_positions - target
+    if hasattr(error, "abs"):
+        return error.abs().amax(dim=(-2, -1)) <= tolerance_rad
+    error_np = np.asarray(error)
+    if not np.isfinite(error_np).all():
+        raise RuntimeError("clearance posture measurements must be finite")
+    return np.max(np.abs(error_np), axis=(-2, -1)) <= tolerance_rad
+
+
+def bounded_posture_targets(
+    current: Any,
+    target: Any,
+    *,
+    max_joint_delta_rad: float,
+):
+    """Step measured arm positions toward the frozen posture without state writes."""
+
+    if not isinstance(max_joint_delta_rad, (int, float)) or max_joint_delta_rad <= 0:
+        raise ValueError("clearance posture step must be positive")
+    if current.shape[-2:] != (2, ARM_DOF) or target.shape[-1:] != (ARM_DOF,):
+        raise ValueError("clearance posture step requires B x 2 x 7 arms")
+    delta = target - current
+    if hasattr(delta, "clamp"):
+        return current + delta.clamp(-max_joint_delta_rad, max_joint_delta_rad)
+    delta_np = np.asarray(delta)
+    if not np.isfinite(delta_np).all():
+        raise RuntimeError("clearance posture step inputs must be finite")
+    return np.asarray(current) + np.clip(
+        delta_np, -max_joint_delta_rad, max_joint_delta_rad
+    )
+
+
 def coupled_control_mask(
     phase: Any,
-    lift_reached: Any,
+    clearance_reached: Any,
     *,
     pregrasp_phase: int,
     align_phase: int,
@@ -126,13 +170,45 @@ def coupled_control_mask(
     """Enable coupled IK only after measured PREGRASP clearance is reached."""
 
     active = phase <= align_phase
-    lifting_to_clearance = (phase == pregrasp_phase) & ~lift_reached
-    return active & ~lifting_to_clearance
+    waiting_for_clearance = (phase == pregrasp_phase) & ~clearance_reached
+    return active & ~waiting_for_clearance
+
+
+def vertical_lift_mask(
+    phase: Any,
+    clearance_reached: Any,
+    lift_reached: Any,
+    *,
+    pregrasp_phase: int,
+):
+    """Select measured-clearance environments still below their safe wrist Z."""
+
+    return (
+        (phase == pregrasp_phase)
+        & clearance_reached
+        & ~lift_reached
+    )
+
+
+def vertical_only_twist(twist: Any, mask: Any):
+    """Keep only world-Z translation for the two stacked hand twists."""
+
+    if twist.ndim != 2 or twist.shape[1] != TASK_DOF:
+        raise ValueError("vertical lift twist must have shape B x 12")
+    if mask.shape != (twist.shape[0],):
+        raise ValueError("vertical lift mask must have one value per environment")
+    result = twist.clone() if hasattr(twist, "clone") else np.array(twist, copy=True)
+    for offset in (0, 6):
+        result[mask, offset : offset + 2] = 0.0
+        result[mask, offset + 3 : offset + 6] = 0.0
+    return result
 
 
 def controller_state_snapshot(
     *,
+    clearance_posture_reached: Any,
     pregrasp_lift_reached: Any,
+    vertical_lift_active: Any,
     coupled_control_active: Any,
     controlled_joint_current: Any,
     controlled_joint_targets: Any,
@@ -149,7 +225,9 @@ def controller_state_snapshot(
 
     diagnostics = coupled_diagnostics or {}
     return {
+        "clearance_posture_reached": copied(clearance_posture_reached),
         "pregrasp_lift_reached": copied(pregrasp_lift_reached),
+        "vertical_lift_active": copied(vertical_lift_active),
         "coupled_control_active": copied(coupled_control_active),
         "controlled_joint_current_rad": copied(controlled_joint_current),
         "controlled_joint_targets_rad": copied(controlled_joint_targets),
@@ -169,6 +247,56 @@ def controller_state_snapshot(
         "outward_saturated_joint_count": copied(
             diagnostics.get("outward_saturated_joint_count")
         ),
+    }
+
+
+def controller_motion_snapshot(
+    motion: dict[str, Any] | None,
+    *,
+    joint_current_after: Any,
+    ee_position_after: Any,
+    ee_rotation_delta: Any,
+) -> dict[str, Any]:
+    """Compare intended, Jacobian-predicted, and measured per-step motion."""
+
+    fields = (
+        "desired_twist",
+        "commanded_joint_delta_rad",
+        "predicted_task_delta_from_command",
+        "gravity_torque_nm",
+        "gravity_position_bias_rad",
+        "measured_joint_delta_rad",
+        "predicted_task_delta_from_measured_joint_delta",
+        "actual_ee_position_delta_m",
+        "actual_ee_rotation_delta_rad",
+    )
+    if motion is None:
+        return {field: None for field in fields}
+
+    def copied(value: Any) -> Any:
+        if hasattr(value, "clone"):
+            return value.clone()
+        if isinstance(value, np.ndarray):
+            return value.copy()
+        return value
+
+    jacobian = motion["jacobian"]
+    commanded = motion["commanded_joint_delta"]
+    measured = joint_current_after - motion["joint_current_before"]
+    predicted_command = (jacobian @ commanded[..., None])[..., 0]
+    predicted_measured = (jacobian @ measured[..., None])[..., 0]
+    return {
+        "desired_twist": copied(motion["desired_twist"]),
+        "commanded_joint_delta_rad": copied(commanded),
+        "predicted_task_delta_from_command": copied(predicted_command),
+        "gravity_torque_nm": copied(motion["gravity_torque"]),
+        "gravity_position_bias_rad": copied(motion["gravity_position_bias"]),
+        "measured_joint_delta_rad": copied(measured),
+        "predicted_task_delta_from_measured_joint_delta": copied(predicted_measured),
+        "actual_ee_position_delta_m": copied(
+            ee_position_after - motion["ee_position_before"]
+        ),
+        "actual_ee_rotation_delta_rad": copied(ee_rotation_delta),
     }
 
 
@@ -406,7 +534,7 @@ def make_height_controller_env_type(base_cls: type) -> type:
         raise TypeError("base_cls must be an environment type")
 
     import torch
-    from isaaclab.utils.math import quat_apply
+    from isaaclab.utils.math import quat_apply, quat_box_minus
     from rby1_assembly.isaac_env import AssemblyPhase, GRASP_CENTER_IN_WRIST_M
 
     class HeightCoupledControllerEnv(base_cls):
@@ -428,10 +556,17 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 self._right_arm_joint_ids,
             )
             self._height_preferred_posture = None
+            self._height_clearance_posture_reached = torch.zeros(
+                self.num_envs, dtype=torch.bool, device=self.device
+            )
             self._height_last_coupled_active = torch.zeros(
                 self.num_envs, dtype=torch.bool, device=self.device
             )
+            self._height_last_vertical_lift_active = torch.zeros(
+                self.num_envs, dtype=torch.bool, device=self.device
+            )
             self._height_last_coupled_diagnostics = None
+            self._height_last_motion_diagnostics = None
 
         def _preferred_posture(self, current):
             configured = self._height_controller_config.preferred_joint_positions_rad
@@ -482,19 +617,64 @@ def make_height_controller_env_type(base_cls: type) -> type:
                     "height coupled controller accepts zero residual actions before INSERT"
                 )
             super()._pre_physics_step(actions)
+            clearance_target = torch.tensor(
+                self._height_initial_clearance,
+                device=self.device,
+                dtype=self.robot.data.joint_pos.dtype,
+            )
+            measured_arms = torch.stack(
+                (
+                    self.robot.data.joint_pos[:, self._left_arm_joint_ids],
+                    self.robot.data.joint_pos[:, self._right_arm_joint_ids],
+                ),
+                dim=1,
+            )
+            in_pregrasp = self._phase == int(AssemblyPhase.PREGRASP)
+            reached_now = clearance_posture_mask(
+                measured_arms,
+                clearance_target,
+                CLEARANCE_POSTURE_TOLERANCE_RAD,
+            )
+            self._height_clearance_posture_reached |= in_pregrasp & reached_now
+            waiting_for_clearance = (
+                in_pregrasp & ~self._height_clearance_posture_reached
+            )
+            if torch.any(waiting_for_clearance):
+                clearance_targets = bounded_posture_targets(
+                    measured_arms,
+                    clearance_target,
+                    max_joint_delta_rad=self.cfg.max_joint_delta_rad,
+                )
+                for arm_index, joint_ids in enumerate(
+                    (self._left_arm_joint_ids, self._right_arm_joint_ids)
+                ):
+                    selected = self._joint_targets[:, joint_ids]
+                    selected[waiting_for_clearance] = clearance_targets[
+                        waiting_for_clearance, arm_index
+                    ]
+                    self._joint_targets[:, joint_ids] = selected
             active = coupled_control_mask(
                 self._phase,
-                self._pregrasp_lift_reached,
+                self._height_clearance_posture_reached,
                 pregrasp_phase=int(AssemblyPhase.PREGRASP),
                 align_phase=int(AssemblyPhase.ALIGN),
             )
+            lifting_vertically = vertical_lift_mask(
+                self._phase,
+                self._height_clearance_posture_reached,
+                self._pregrasp_lift_reached,
+                pregrasp_phase=int(AssemblyPhase.PREGRASP),
+            )
             self._height_last_coupled_active = active.clone()
+            self._height_last_vertical_lift_active = lifting_vertically.clone()
             if not torch.any(active):
                 self._height_last_coupled_diagnostics = None
+                self._height_last_motion_diagnostics = None
                 return
 
             left_twist, right_twist = self._desired_ee_twists()
             twist = torch.cat((left_twist, right_twist), dim=1)
+            twist = vertical_only_twist(twist, lifting_vertically)
             joint_ids = self._height_controlled_joint_ids
             jacobian = stack_bimanual_jacobian(
                 self.robot.root_physx_view.get_jacobians(),
@@ -539,6 +719,17 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 limits,
                 joint_limit_margin_rad=config.joint_limit_margin_rad,
             )
+            ee_body_ids = [self._left_ee_body_id, self._right_ee_body_id]
+            self._height_last_motion_diagnostics = {
+                "desired_twist": twist.clone(),
+                "jacobian": jacobian.clone(),
+                "commanded_joint_delta": (targets - current).clone(),
+                "gravity_torque": gravity.clone(),
+                "gravity_position_bias": (gravity / stiffness).clone(),
+                "joint_current_before": current.clone(),
+                "ee_position_before": self.robot.data.body_pos_w[:, ee_body_ids].clone(),
+                "ee_quaternion_before": self.robot.data.body_quat_w[:, ee_body_ids].clone(),
+            }
             selected = self._joint_targets[:, joint_ids]
             selected[active] = targets[active]
             self._joint_targets[:, joint_ids] = selected
@@ -552,13 +743,37 @@ def make_height_controller_env_type(base_cls: type) -> type:
             snapshot = self.extras.get("terminal_snapshot")
             if isinstance(snapshot, dict):
                 joint_ids = self._height_controlled_joint_ids
-                snapshot["height_controller_state"] = controller_state_snapshot(
+                state = controller_state_snapshot(
+                    clearance_posture_reached=self._height_clearance_posture_reached,
                     pregrasp_lift_reached=self._pregrasp_lift_reached,
+                    vertical_lift_active=self._height_last_vertical_lift_active,
                     coupled_control_active=self._height_last_coupled_active,
                     controlled_joint_current=self.robot.data.joint_pos[:, joint_ids],
                     controlled_joint_targets=self._joint_targets[:, joint_ids],
                     coupled_diagnostics=self._height_last_coupled_diagnostics,
                 )
+                ee_body_ids = [self._left_ee_body_id, self._right_ee_body_id]
+                ee_quaternion_after = self.robot.data.body_quat_w[:, ee_body_ids]
+                if self._height_last_motion_diagnostics is None:
+                    ee_rotation_delta = torch.zeros(
+                        (self.num_envs, 2, 3), device=self.device
+                    )
+                else:
+                    ee_rotation_delta = quat_box_minus(
+                        ee_quaternion_after.reshape(-1, 4),
+                        self._height_last_motion_diagnostics[
+                            "ee_quaternion_before"
+                        ].reshape(-1, 4),
+                    ).reshape(self.num_envs, 2, 3)
+                state.update(
+                    controller_motion_snapshot(
+                        self._height_last_motion_diagnostics,
+                        joint_current_after=self.robot.data.joint_pos[:, joint_ids],
+                        ee_position_after=self.robot.data.body_pos_w[:, ee_body_ids],
+                        ee_rotation_delta=ee_rotation_delta,
+                    )
+                )
+                snapshot["height_controller_state"] = state
             return terminated, truncated
 
         def _reset_idx(self, env_ids=None) -> None:
@@ -569,7 +784,10 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 if env_ids is None:
                     env_ids = self.robot._ALL_INDICES
                 self._height_last_coupled_active[env_ids] = False
+                self._height_last_vertical_lift_active[env_ids] = False
                 self._height_last_coupled_diagnostics = None
+                self._height_last_motion_diagnostics = None
+                self._height_clearance_posture_reached[env_ids] = False
 
         def height_controller_report(self) -> dict[str, Any]:
             config = self._height_controller_config
@@ -580,7 +798,11 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 "task_dof": TASK_DOF,
                 "phases_owned": ["PREGRASP", "CLOSE", "CHECK_LIFT", "ALIGN"],
                 "pregrasp_clearance_owner": "frozen_collision_screened_joint_posture",
-                "coupled_control_begins_after_measured_lift": True,
+                "clearance_posture_tolerance_rad": (
+                    CLEARANCE_POSTURE_TOLERANCE_RAD
+                ),
+                "coupled_control_begins_after_measured_joint_clearance": True,
+                "pregrasp_vertical_only_until_measured_lift": True,
                 "insert_owner": "frozen_rj45_controller_with_torso_hold",
                 "residual_policy_before_insert": False,
                 "simultaneous_bimanual_pickup": True,
@@ -594,6 +816,18 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 "joint_limit_recovery": (
                     "bounded_one_step_overshoot_with_outward_active_set"
                 ),
+                "desired_translation_source": (
+                    "frozen_world_target_minus_robot_body_pos_w_after_rj45_orientation_gate"
+                ),
+                "desired_rotation_source": (
+                    "isaaclab_quat_box_minus_target_world_quat_body_quat_w"
+                ),
+                "jacobian_source": (
+                    "physx_articulation_view_left_right_ee_body_rows"
+                ),
+                "task_vector_order": (
+                    "left_linear_angular_then_right_linear_angular"
+                ),
             }
 
     HeightCoupledControllerEnv.__name__ = f"HeightCoupled{base_cls.__name__}"
@@ -602,11 +836,16 @@ def make_height_controller_env_type(base_cls: type) -> type:
 
 
 __all__ = [
+    "ARM_DOF",
+    "CLEARANCE_POSTURE_TOLERANCE_RAD",
     "CONTROLLED_DOF",
     "TASK_DOF",
     "CoupledControllerConfig",
     "bounded_joint_targets",
+    "bounded_posture_targets",
+    "clearance_posture_mask",
     "coupled_control_mask",
+    "controller_motion_snapshot",
     "controller_state_snapshot",
     "controller_config",
     "controlled_joint_ids",
@@ -614,4 +853,6 @@ __all__ = [
     "initial_clearance_joint_positions",
     "make_height_controller_env_type",
     "stack_bimanual_jacobian",
+    "vertical_lift_mask",
+    "vertical_only_twist",
 ]

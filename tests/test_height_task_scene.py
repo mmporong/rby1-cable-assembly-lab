@@ -67,7 +67,7 @@ def test_runtime_nest_reference_keeps_cube_geometry_and_clearance(tmp_path):
     mesh.CreateFaceVertexCountsAttr([3])
     mesh.CreateFaceVertexIndicesAttr([0, 1, 2])
     collider = UsdGeom.Cube.Define(bench, "/Bench/Collisions/Cube")
-    collider.CreateSizeAttr(1.0)
+    collider.CreateSizeAttr(1.5)
     collider.AddTranslateOp().Set(Gf.Vec3d(0, 0, -.5))
     UsdPhysics.CollisionAPI.Apply(collider.GetPrim())
     bench.GetRootLayer().Save()
@@ -79,7 +79,23 @@ def test_runtime_nest_reference_keeps_cube_geometry_and_clearance(tmp_path):
     report = handle.describe()
     assert report["canonical_simready"] is False
     assert report["bench_collision_min_world_m"][2] == pytest.approx(0)
+    assert report["bench_runtime_x_shift_m"] == pytest.approx(.075)
+    assert report["bench_translation_world_m"][0] == pytest.approx(
+        report["bench_configured_position_world_m"][0] + .075
+    )
+    assert report["fixture_support_minimum_footprint_margin_m"] >= .009
+    assert len(report["fixture_support_base_bounds"]) == 9
+    for support in report["fixture_support_base_bounds"].values():
+        assert support["minimum_world_m"][2] == pytest.approx(
+            report["bench_collision_max_world_m"][2]
+        )
+        assert min(support["footprint_margins_m"]) >= .009
     assert report["plug_nest_top_world_m"] == pytest.approx(.68)
+    assert report["assembly_target_support"] == (
+        "free_space_no_static_rail_adapter_remains_held_by_gripper"
+    )
+    assert report["assembly_target_world_m"] == pytest.approx((.4, 0, .9))
+    assert "/World/envs/env_0/HeightFixtures/Assembly/Rail" not in handle.collider_paths
     assert report["nest_source_immutable"] is True
     assert len(handle.collider_paths) >= 9
     for path in handle.collider_paths:
