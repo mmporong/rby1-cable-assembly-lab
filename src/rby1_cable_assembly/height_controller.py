@@ -24,6 +24,8 @@ ALIGN_SETTLE_LINEAR_ERROR_M = 0.002
 ALIGN_SETTLE_ANGULAR_ERROR_RAD = 0.01
 ALIGNMENT_INTEGRAL_GAIN = 0.25
 INSERT_ARM_MAX_RAW_DELTA_RAD = 0.005
+VERTICAL_LIFT_TRANSLATION_BOUND_M = 0.010
+VERTICAL_LIFT_ROTATION_BOUND_RAD = 0.08
 LEGACY_PREGRASP_KEYS = frozenset(
     {
         "torso_work_joint_positions_rad",
@@ -343,6 +345,117 @@ def vertical_only_twist(twist: Any, mask: Any):
     return result
 
 
+def update_vertical_lift_pose_latch(
+    position_latch: Any,
+    quaternion_latch: Any,
+    active: Any,
+    current_positions: Any,
+    current_quaternions: Any,
+    enabled: Any,
+):
+    """Latch measured wrist poses once per vertical-lift gate entry."""
+
+    batch = current_positions.shape[0]
+    if current_positions.shape != (batch, 2, 3):
+        raise ValueError("vertical lift positions must have shape B x 2 x 3")
+    if position_latch.shape != current_positions.shape:
+        raise ValueError("vertical lift position latch shape does not match")
+    if current_quaternions.shape != (batch, 2, 4):
+        raise ValueError("vertical lift quaternions must have shape B x 2 x 4")
+    if quaternion_latch.shape != current_quaternions.shape:
+        raise ValueError("vertical lift quaternion latch shape does not match")
+    if active.shape != (batch,) or enabled.shape != (batch,):
+        raise ValueError("vertical lift latch masks must have shape B")
+    finite = (
+        current_positions.isfinite().all()
+        & current_quaternions.isfinite().all()
+        if hasattr(current_positions, "isfinite")
+        else np.isfinite(current_positions).all()
+        and np.isfinite(current_quaternions).all()
+    )
+    if not bool(finite):
+        raise RuntimeError("vertical lift pose latch inputs must be finite")
+
+    next_positions = (
+        position_latch.clone()
+        if hasattr(position_latch, "clone")
+        else np.array(position_latch, copy=True)
+    )
+    next_quaternions = (
+        quaternion_latch.clone()
+        if hasattr(quaternion_latch, "clone")
+        else np.array(quaternion_latch, copy=True)
+    )
+    next_active = active.clone() if hasattr(active, "clone") else np.array(active, copy=True)
+    entered = enabled & ~active
+    next_positions[entered] = current_positions[entered]
+    next_quaternions[entered] = current_quaternions[entered]
+    next_active[~enabled] = False
+    next_active[entered] = True
+    return next_positions, next_quaternions, next_active, entered
+
+
+def vertical_lift_pose_twist(
+    twist: Any,
+    mask: Any,
+    current_positions: Any,
+    target_positions: Any,
+    rotation_errors: Any,
+):
+    """Close the vertical-lift loop around latched XY, quaternion, and safe Z."""
+
+    batch = twist.shape[0] if twist.ndim == 2 else 0
+    if twist.shape != (batch, TASK_DOF):
+        raise ValueError("vertical lift twist must have shape B x 12")
+    if mask.shape != (batch,):
+        raise ValueError("vertical lift mask must have one value per environment")
+    if current_positions.shape != (batch, 2, 3):
+        raise ValueError("vertical lift current positions must have shape B x 2 x 3")
+    if target_positions.shape != current_positions.shape:
+        raise ValueError("vertical lift target positions must have shape B x 2 x 3")
+    if rotation_errors.shape != (batch, 2, 3):
+        raise ValueError("vertical lift rotation errors must have shape B x 2 x 3")
+    result = twist.clone() if hasattr(twist, "clone") else np.array(twist, copy=True)
+    position_error = target_positions - current_positions
+    if hasattr(position_error, "clamp"):
+        linear = position_error.clamp(
+            -VERTICAL_LIFT_TRANSLATION_BOUND_M,
+            VERTICAL_LIFT_TRANSLATION_BOUND_M,
+        )
+        angular = rotation_errors.clamp(
+            -VERTICAL_LIFT_ROTATION_BOUND_RAD,
+            VERTICAL_LIFT_ROTATION_BOUND_RAD,
+        )
+    else:
+        linear = np.clip(
+            position_error,
+            -VERTICAL_LIFT_TRANSLATION_BOUND_M,
+            VERTICAL_LIFT_TRANSLATION_BOUND_M,
+        )
+        angular = np.clip(
+            rotation_errors,
+            -VERTICAL_LIFT_ROTATION_BOUND_RAD,
+            VERTICAL_LIFT_ROTATION_BOUND_RAD,
+        )
+    for hand, offset in enumerate((0, 6)):
+        result[mask, offset : offset + 3] = linear[mask, hand]
+        result[mask, offset + 3 : offset + 6] = angular[mask, hand]
+    return result
+
+
+def coupled_target_saturation_mask(
+    phase: Any,
+    vertical_lift_active: Any,
+    *,
+    align_phase: int,
+):
+    """Enable boundary-hold re-solving only for ALIGN and vertical lift."""
+
+    if phase.shape != vertical_lift_active.shape:
+        raise ValueError("target saturation masks must have matching shapes")
+    return (phase == align_phase) | vertical_lift_active
+
+
 def alignment_settle_mask(
     phase: Any,
     twist: Any,
@@ -405,6 +518,21 @@ def controller_state_snapshot(
         "clearance_posture_reached": copied(clearance_posture_reached),
         "pregrasp_lift_reached": copied(pregrasp_lift_reached),
         "vertical_lift_active": copied(vertical_lift_active),
+        "vertical_lift_pose_latch_active": copied(
+            diagnostics.get("vertical_lift_pose_latch_active")
+        ),
+        "vertical_lift_pose_latch_entered": copied(
+            diagnostics.get("vertical_lift_pose_latch_entered")
+        ),
+        "vertical_lift_target_positions_world_m": copied(
+            diagnostics.get("vertical_lift_target_positions_world_m")
+        ),
+        "vertical_lift_target_quaternions_world_wxyz": copied(
+            diagnostics.get("vertical_lift_target_quaternions_world_wxyz")
+        ),
+        "vertical_lift_target_saturation_active_set": copied(
+            diagnostics.get("vertical_lift_target_saturation_active_set")
+        ),
         "coupled_control_active": copied(coupled_control_active),
         "controlled_joint_current_rad": copied(controlled_joint_current),
         "controlled_joint_targets_rad": copied(controlled_joint_targets),
@@ -1235,6 +1363,19 @@ def make_height_controller_env_type(base_cls: type) -> type:
             self._height_last_coupled_diagnostics = None
             self._height_last_insert_cap_diagnostics = None
             self._height_last_motion_diagnostics = None
+            ee_body_ids = [self._left_ee_body_id, self._right_ee_body_id]
+            self._height_vertical_lift_target_positions = (
+                self.robot.data.body_pos_w[:, ee_body_ids].detach().clone()
+            )
+            self._height_vertical_lift_target_quaternions = (
+                self.robot.data.body_quat_w[:, ee_body_ids].detach().clone()
+            )
+            self._height_vertical_lift_pose_active = torch.zeros(
+                self.num_envs, dtype=torch.bool, device=self.device
+            )
+            self._height_vertical_lift_pose_entered = torch.zeros(
+                self.num_envs, dtype=torch.bool, device=self.device
+            )
             controlled_current = self.robot.data.joint_pos[
                 :, self._height_controlled_joint_ids
             ]
@@ -1290,7 +1431,33 @@ def make_height_controller_env_type(base_cls: type) -> type:
             left_safe_z, right_safe_z = self._height_safe_wrist_z()
             left_target[:, 2] = torch.maximum(left_ee[:, 2], left_safe_z)
             right_target[:, 2] = torch.maximum(right_ee[:, 2], right_safe_z)
+            if hasattr(self, "_height_vertical_lift_pose_active"):
+                active = self._height_vertical_lift_pose_active
+                left_target[active] = self._height_vertical_lift_target_positions[
+                    active, 0
+                ]
+                right_target[active] = self._height_vertical_lift_target_positions[
+                    active, 1
+                ]
+                left_target[active, 2] = left_safe_z[active]
+                right_target[active, 2] = right_safe_z[active]
             return left_target, right_target
+
+        def _update_height_vertical_lift_pose(self, lifting_vertically) -> None:
+            ee_body_ids = [self._left_ee_body_id, self._right_ee_body_id]
+            (
+                self._height_vertical_lift_target_positions,
+                self._height_vertical_lift_target_quaternions,
+                self._height_vertical_lift_pose_active,
+                self._height_vertical_lift_pose_entered,
+            ) = update_vertical_lift_pose_latch(
+                self._height_vertical_lift_target_positions,
+                self._height_vertical_lift_target_quaternions,
+                self._height_vertical_lift_pose_active,
+                self.robot.data.body_pos_w[:, ee_body_ids],
+                self.robot.data.body_quat_w[:, ee_body_ids],
+                lifting_vertically,
+            )
 
         def _pregrasp_lift_mask(self, left_ee, right_ee):
             left_safe_z, right_safe_z = self._height_safe_wrist_z()
@@ -1397,6 +1564,7 @@ def make_height_controller_env_type(base_cls: type) -> type:
             )
             self._height_last_coupled_active = active.clone()
             self._height_last_vertical_lift_active = lifting_vertically.clone()
+            self._update_height_vertical_lift_pose(lifting_vertically)
             if not torch.any(active):
                 self._clear_height_alignment_integral()
                 self._height_last_coupled_diagnostics = None
@@ -1406,7 +1574,26 @@ def make_height_controller_env_type(base_cls: type) -> type:
 
             left_twist, right_twist = self._desired_ee_twists()
             twist = torch.cat((left_twist, right_twist), dim=1)
-            twist = vertical_only_twist(twist, lifting_vertically)
+            ee_body_ids = [self._left_ee_body_id, self._right_ee_body_id]
+            ee_positions = self.robot.data.body_pos_w[:, ee_body_ids]
+            ee_quaternions = self.robot.data.body_quat_w[:, ee_body_ids]
+            left_lift_target, right_lift_target = self._pregrasp_lift_targets(
+                ee_positions[:, 0], ee_positions[:, 1]
+            )
+            lift_target_positions = torch.stack(
+                (left_lift_target, right_lift_target), dim=1
+            )
+            lift_rotation_errors = quat_box_minus(
+                self._height_vertical_lift_target_quaternions.reshape(-1, 4),
+                ee_quaternions.reshape(-1, 4),
+            ).reshape(self.num_envs, 2, 3)
+            twist = vertical_lift_pose_twist(
+                twist,
+                lifting_vertically,
+                ee_positions,
+                lift_target_positions,
+                lift_rotation_errors,
+            )
             settling_alignment = alignment_settle_mask(
                 self._phase,
                 twist,
@@ -1457,10 +1644,27 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 nullspace_gain=config.nullspace_gain,
                 joint_limit_margin_rad=config.joint_limit_margin_rad,
                 position_headroom=headroom,
-                target_saturation_active=(
-                    self._phase == int(AssemblyPhase.ALIGN)
+                target_saturation_active=coupled_target_saturation_mask(
+                    self._phase,
+                    lifting_vertically,
+                    align_phase=int(AssemblyPhase.ALIGN),
                 ),
                 return_diagnostics=True,
+            )
+            diagnostics["vertical_lift_pose_latch_active"] = (
+                self._height_vertical_lift_pose_active.clone()
+            )
+            diagnostics["vertical_lift_pose_latch_entered"] = (
+                self._height_vertical_lift_pose_entered.clone()
+            )
+            diagnostics["vertical_lift_target_positions_world_m"] = (
+                lift_target_positions.clone()
+            )
+            diagnostics["vertical_lift_target_quaternions_world_wxyz"] = (
+                self._height_vertical_lift_target_quaternions.clone()
+            )
+            diagnostics["vertical_lift_target_saturation_active_set"] = (
+                lifting_vertically.clone()
             )
             diagnostics["near_alignment_nullspace_disabled"] = (
                 settling_alignment.clone()
@@ -1598,6 +1802,11 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 self._height_last_insert_cap_diagnostics = None
                 self._height_last_motion_diagnostics = None
                 self._height_clearance_posture_reached[env_ids] = False
+            if hasattr(self, "_height_vertical_lift_pose_active"):
+                if env_ids is None:
+                    env_ids = self.robot._ALL_INDICES
+                self._height_vertical_lift_pose_active[env_ids] = False
+                self._height_vertical_lift_pose_entered[env_ids] = False
             if hasattr(self, "_height_alignment_integral_active"):
                 if env_ids is None:
                     env_ids = self.robot._ALL_INDICES
@@ -1632,7 +1841,12 @@ def make_height_controller_env_type(base_cls: type) -> type:
                     CLEARANCE_POSTURE_TOLERANCE_RAD
                 ),
                 "coupled_control_begins_after_measured_joint_clearance": True,
-                "pregrasp_vertical_only_until_measured_lift": True,
+                "pregrasp_vertical_only_until_measured_lift": False,
+                "pregrasp_vertical_with_pose_hold_until_measured_lift": True,
+                "vertical_lift_pose_hold": (
+                    "entry_measured_wrist_xy_quaternion_with_safe_world_z"
+                ),
+                "vertical_lift_target_saturation_active_set": True,
                 "insert_owner": "frozen_rj45_controller_with_torso_hold",
                 "insert_arm_raw_cap_enabled": True,
                 "insert_arm_joint_order": "7_left_arm_7_right_arm",
@@ -1735,6 +1949,8 @@ __all__ = [
     "INSERT_ARM_MAX_RAW_DELTA_RAD",
     "TASK_DOF",
     "TORSO_1_CONTROLLED_INDEX",
+    "VERTICAL_LIFT_ROTATION_BOUND_RAD",
+    "VERTICAL_LIFT_TRANSLATION_BOUND_M",
     "CoupledControllerConfig",
     "alignment_settle_mask",
     "bounded_insert_arm_references",
@@ -1748,11 +1964,14 @@ __all__ = [
     "controller_state_snapshot",
     "coupled_control_mask",
     "coupled_dls_step",
+    "coupled_target_saturation_mask",
     "initial_clearance_joint_positions",
     "make_height_controller_env_type",
     "stack_bimanual_jacobian",
     "suppress_settle_nullspace",
+    "update_vertical_lift_pose_latch",
     "vertical_lift_mask",
+    "vertical_lift_pose_twist",
     "vertical_only_twist",
     "workspace_applied_joint_targets",
     "workspace_constrained_joint_limits",

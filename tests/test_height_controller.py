@@ -33,10 +33,13 @@ from rby1_cable_assembly.height_controller import (
     controller_state_snapshot,
     coupled_control_mask,
     coupled_dls_step,
+    coupled_target_saturation_mask,
     initial_clearance_joint_positions,
     stack_bimanual_jacobian,
     suppress_settle_nullspace,
+    update_vertical_lift_pose_latch,
     vertical_lift_mask,
+    vertical_lift_pose_twist,
     vertical_only_twist,
     workspace_applied_joint_targets,
     workspace_constrained_joint_limits,
@@ -857,6 +860,11 @@ def test_controller_state_keeps_uncomputed_coupled_fields_none_during_lift():
     assert state["controlled_joint_targets_rad"].shape == (1, CONTROLLED_DOF)
     assert state["clearance_posture_reached"].tolist() == [False]
     assert state["vertical_lift_active"].tolist() == [False]
+    assert state["vertical_lift_pose_latch_active"] is None
+    assert state["vertical_lift_pose_latch_entered"] is None
+    assert state["vertical_lift_target_positions_world_m"] is None
+    assert state["vertical_lift_target_quaternions_world_wxyz"] is None
+    assert state["vertical_lift_target_saturation_active_set"] is None
     assert state["minimum_position_headroom_rad"] is None
     assert state["minimum_position_headroom_joint_index"] is None
     assert state["common_scale"] is None
@@ -1128,6 +1136,125 @@ def test_vertical_only_twist_removes_xy_and_rotation_for_both_hands():
     assert result[0].tolist() == [0.0, 0.0, 2.0, 0.0, 0.0, 0.0,
                                   0.0, 0.0, 8.0, 0.0, 0.0, 0.0]
     assert np.array_equal(result[1], twist[1])
+
+
+def test_vertical_lift_pose_latch_captures_once_reenters_and_preserves_inputs():
+    positions = np.arange(12, dtype=np.float64).reshape(2, 2, 3) / 10.0
+    quaternions = np.asarray(
+        [
+            [[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]],
+            [[0.9, 0.1, 0.0, 0.0], [0.9, 0.0, 0.1, 0.0]],
+        ]
+    )
+    position_latch = np.zeros_like(positions)
+    quaternion_latch = np.zeros_like(quaternions)
+    active = np.asarray([False, False])
+    inputs = (positions, quaternions, position_latch, quaternion_latch, active)
+    originals = tuple(
+        value.copy()
+        for value in inputs
+    )
+
+    position_latch, quaternion_latch, active, entered = (
+        update_vertical_lift_pose_latch(
+            position_latch,
+            quaternion_latch,
+            active,
+            positions,
+            quaternions,
+            np.asarray([True, False]),
+        )
+    )
+    assert entered.tolist() == [True, False]
+    assert active.tolist() == [True, False]
+    assert np.array_equal(position_latch[0], positions[0])
+    assert np.array_equal(quaternion_latch[0], quaternions[0])
+
+    moved_positions = positions + 10.0
+    moved_quaternions = quaternions[:, :, ::-1].copy()
+    position_latch, quaternion_latch, active, entered = (
+        update_vertical_lift_pose_latch(
+            position_latch,
+            quaternion_latch,
+            active,
+            moved_positions,
+            moved_quaternions,
+            np.asarray([True, True]),
+        )
+    )
+    assert entered.tolist() == [False, True]
+    assert active.tolist() == [True, True]
+    assert np.array_equal(position_latch[0], positions[0])
+    assert np.array_equal(position_latch[1], moved_positions[1])
+    assert np.array_equal(quaternion_latch[0], quaternions[0])
+    assert np.array_equal(quaternion_latch[1], moved_quaternions[1])
+
+    _, _, active, entered = update_vertical_lift_pose_latch(
+        position_latch,
+        quaternion_latch,
+        active,
+        moved_positions,
+        moved_quaternions,
+        np.asarray([False, False]),
+    )
+    assert entered.tolist() == [False, False]
+    assert active.tolist() == [False, False]
+    for value, original in zip(inputs, originals, strict=True):
+        assert np.array_equal(value, original)
+
+
+def test_vertical_lift_pose_twist_closes_xyz_and_rotation_only_for_lift_rows():
+    twist = np.arange(24, dtype=np.float64).reshape(2, TASK_DOF)
+    current = np.zeros((2, 2, 3), dtype=np.float64)
+    target = np.zeros_like(current)
+    target[0, 0] = (0.02, -0.003, 0.012)
+    target[0, 1] = (-0.02, 0.004, 0.009)
+    rotation_error = np.zeros_like(current)
+    rotation_error[0, 0] = (0.10, -0.04, -0.09)
+    rotation_error[0, 1] = (-0.10, 0.02, 0.09)
+    originals = tuple(
+        value.copy() for value in (twist, current, target, rotation_error)
+    )
+
+    result = vertical_lift_pose_twist(
+        twist,
+        np.asarray([True, False]),
+        current,
+        target,
+        rotation_error,
+    )
+
+    assert result[0].tolist() == pytest.approx(
+        [
+            0.01,
+            -0.003,
+            0.01,
+            0.08,
+            -0.04,
+            -0.08,
+            -0.01,
+            0.004,
+            0.009,
+            -0.08,
+            0.02,
+            0.08,
+        ]
+    )
+    assert np.array_equal(result[1], twist[1])
+    for value, original in zip(
+        (twist, current, target, rotation_error), originals, strict=True
+    ):
+        assert np.array_equal(value, original)
+
+
+def test_target_saturation_is_limited_to_align_and_vertical_lift_rows():
+    phase = np.asarray([0, 0, 3, 2, 4])
+    lifting = np.asarray([True, False, False, False, False])
+    assert coupled_target_saturation_mask(
+        phase,
+        lifting,
+        align_phase=3,
+    ).tolist() == [True, False, True, False, False]
 
 
 def test_alignment_settle_requires_align_and_both_hands_inside_pose_error_gate():
