@@ -18,9 +18,11 @@ from rby1_cable_assembly.height_controller import (
     ARM_DOF,
     CLEARANCE_POSTURE_TOLERANCE_RAD,
     CONTROLLED_DOF,
+    INSERT_ARM_MAX_RAW_DELTA_RAD,
     TASK_DOF,
     TORSO_1_CONTROLLED_INDEX,
     alignment_settle_mask,
+    bounded_insert_arm_references,
     bounded_joint_targets,
     bounded_persistent_joint_reference,
     bounded_posture_targets,
@@ -64,6 +66,22 @@ def _solve(jacobian, twist, current, preferred, limits, **overrides):
     return coupled_dls_step(
         jacobian, twist, current, preferred, limits, **values
     )
+
+
+def _insert_bound_problem(batch: int = 1):
+    arm_dof = 2 * ARM_DOF
+    current = np.zeros((batch, arm_dof), dtype=np.float64)
+    command = np.zeros_like(current)
+    reference = np.zeros_like(current)
+    limits = np.tile(
+        np.asarray((-1.0, 1.0), dtype=np.float64),
+        (batch, arm_dof, 1),
+    )
+    stiffness = np.full_like(current, 100.0)
+    gravity = np.zeros_like(current)
+    effort = np.full_like(current, 100.0)
+    enabled = np.ones(batch, dtype=bool)
+    return current, command, reference, limits, stiffness, gravity, effort, enabled
 
 
 def test_controlled_joint_ids_has_exact_coupled_order():
@@ -364,6 +382,130 @@ def test_boundary_hold_is_not_counted_as_measured_task_motion():
         (jacobian, twist, current, preferred, limits), originals, strict=True
     ):
         assert np.array_equal(value, original)
+
+
+def test_insert_arm_bounds_are_noninsert_noop_and_preserve_inputs():
+    values = list(_insert_bound_problem(batch=2))
+    current, command, reference, limits, stiffness, gravity, effort, enabled = values
+    command[:] = 2.0
+    reference[:] = -2.0
+    enabled[:] = False
+    originals = tuple(value.copy() for value in values)
+
+    bounded_command, bounded_reference, diagnostics = (
+        bounded_insert_arm_references(
+            current=current,
+            command=command,
+            stored_reference=reference,
+            physical_limits=limits,
+            stiffness=stiffness,
+            gravity=gravity,
+            effort_limits=effort,
+            enabled=enabled,
+        )
+    )
+
+    assert np.array_equal(bounded_command, command)
+    assert np.array_equal(bounded_reference, reference)
+    assert diagnostics["insert_arm_raw_cap_active"].tolist() == [False, False]
+    assert diagnostics["insert_arm_command_clamped_joint_count"].tolist() == [0, 0]
+    assert diagnostics["insert_arm_reference_clamped_joint_count"].tolist() == [0, 0]
+    for value, original in zip(values, originals, strict=True):
+        assert np.array_equal(value, original)
+
+
+def test_insert_arm_bounds_reserve_gravity_and_clamp_references_independently():
+    values = list(_insert_bound_problem())
+    current, command, reference, limits, stiffness, gravity, effort, enabled = values
+    current[0, 0] = 0.899
+    gravity[0, 0] = 10.0
+    command[0, 0] = 2.0
+    reference[0, 0] = 0.95
+    current[0, 1] = -0.899
+    gravity[0, 1] = -10.0
+    command[0, 1] = -2.0
+    reference[0, 1] = -0.95
+    command[0, 2] = 0.02
+    reference[0, 2] = -0.02
+    originals = tuple(value.copy() for value in values)
+
+    bounded_command, bounded_reference, diagnostics = (
+        bounded_insert_arm_references(
+            current=current,
+            command=command,
+            stored_reference=reference,
+            physical_limits=limits,
+            stiffness=stiffness,
+            gravity=gravity,
+            effort_limits=effort,
+            enabled=enabled,
+        )
+    )
+
+    assert bounded_command[0, 0] == pytest.approx(0.9)
+    assert bounded_reference[0, 0] == pytest.approx(0.9)
+    assert bounded_command[0, 1] == pytest.approx(-0.9)
+    assert bounded_reference[0, 1] == pytest.approx(-0.9)
+    assert bounded_command[0, 2] == pytest.approx(INSERT_ARM_MAX_RAW_DELTA_RAD)
+    assert bounded_reference[0, 2] == pytest.approx(-INSERT_ARM_MAX_RAW_DELTA_RAD)
+    assert diagnostics["insert_arm_gravity_position_bias_rad"][0, 0] == pytest.approx(0.1)
+    assert diagnostics["insert_arm_gravity_position_bias_rad"][0, 1] == pytest.approx(-0.1)
+    assert diagnostics["insert_arm_raw_upper_rad"][0, 0] == pytest.approx(0.9)
+    assert diagnostics["insert_arm_raw_lower_rad"][0, 1] == pytest.approx(-0.9)
+    assert np.array_equal(
+        diagnostics["insert_arm_joint_current_before_rad"], current
+    )
+    assert np.array_equal(
+        diagnostics["insert_arm_raw_command_after_rad"], bounded_command
+    )
+    assert np.array_equal(
+        diagnostics["insert_arm_stored_reference_after_rad"], bounded_reference
+    )
+    state = controller_state_snapshot(
+        clearance_posture_reached=np.asarray([True]),
+        pregrasp_lift_reached=np.asarray([True]),
+        vertical_lift_active=np.asarray([False]),
+        coupled_control_active=np.asarray([False]),
+        controlled_joint_current=np.zeros((1, CONTROLLED_DOF)),
+        controlled_joint_targets=np.zeros((1, CONTROLLED_DOF)),
+        coupled_diagnostics=diagnostics,
+    )
+    assert state["insert_arm_raw_cap_active"].tolist() == [True]
+    assert np.array_equal(
+        state["insert_arm_raw_command_after_rad"], bounded_command
+    )
+    for value, original in zip(values, originals, strict=True):
+        assert np.array_equal(value, original)
+
+
+def test_insert_arm_bounds_honor_smaller_effort_headroom():
+    current, command, reference, limits, stiffness, gravity, effort, enabled = (
+        _insert_bound_problem()
+    )
+    gravity[:] = 10.0
+    effort[:] = 10.2
+    command[:] = 1.0
+    reference[:] = -1.0
+
+    bounded_command, bounded_reference, diagnostics = (
+        bounded_insert_arm_references(
+            current=current,
+            command=command,
+            stored_reference=reference,
+            physical_limits=limits,
+            stiffness=stiffness,
+            gravity=gravity,
+            effort_limits=effort,
+            enabled=enabled,
+        )
+    )
+
+    assert np.allclose(bounded_command, 0.002)
+    assert np.allclose(bounded_reference, -0.002)
+    assert np.allclose(diagnostics["insert_arm_position_headroom_rad"], 0.002)
+    assert diagnostics["insert_arm_minimum_position_headroom_rad"][0] == pytest.approx(
+        0.002
+    )
 
 
 def test_alignment_reference_enters_bumpless_then_accumulates_free_primary_delta():
@@ -731,6 +873,18 @@ def test_controller_state_keeps_uncomputed_coupled_fields_none_during_lift():
     assert state["alignment_integral_free_joint_count"] is None
     assert state["alignment_integral_clamped_joint_count"] is None
     assert state["alignment_integral_reference_rad"] is None
+    assert state["insert_arm_raw_cap_active"] is None
+    assert state["insert_arm_pre_cap_max_abs_command_delta_rad"] is None
+    assert state["insert_arm_command_clamped_joint_count"] is None
+    assert state["insert_arm_reference_clamped_joint_count"] is None
+    assert state["insert_arm_minimum_position_headroom_rad"] is None
+    assert state["insert_arm_gravity_position_bias_rad"] is None
+    assert state["insert_arm_position_headroom_rad"] is None
+    assert state["insert_arm_joint_current_before_rad"] is None
+    assert state["insert_arm_raw_command_after_rad"] is None
+    assert state["insert_arm_stored_reference_after_rad"] is None
+    assert state["insert_arm_raw_lower_rad"] is None
+    assert state["insert_arm_raw_upper_rad"] is None
 
 
 def test_motion_snapshot_compares_commanded_and_measured_jacobian_motion():

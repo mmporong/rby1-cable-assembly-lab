@@ -2,8 +2,9 @@
 
 The frozen RJ45 environment remains responsible for the collision-screened
 initial arm clearance, phase transitions, grippers, contact evaluation, and
-insertion.  After measured PREGRASP clearance, this module replaces the joint
-target calculation through ALIGN with one 20-DoF solve.
+the INSERT control law.  After measured PREGRASP clearance, this module
+replaces the joint target calculation through ALIGN with one 20-DoF solve and
+bounds the source INSERT arm references before the source gravity bias.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ CLEARANCE_POSTURE_TOLERANCE_RAD = 0.003
 ALIGN_SETTLE_LINEAR_ERROR_M = 0.002
 ALIGN_SETTLE_ANGULAR_ERROR_RAD = 0.01
 ALIGNMENT_INTEGRAL_GAIN = 0.25
+INSERT_ARM_MAX_RAW_DELTA_RAD = 0.005
 LEGACY_PREGRASP_KEYS = frozenset(
     {
         "torso_work_joint_positions_rad",
@@ -452,6 +454,42 @@ def controller_state_snapshot(
         "alignment_integral_reference_rad": copied(
             diagnostics.get("alignment_integral_reference_rad")
         ),
+        "insert_arm_raw_cap_active": copied(
+            diagnostics.get("insert_arm_raw_cap_active")
+        ),
+        "insert_arm_pre_cap_max_abs_command_delta_rad": copied(
+            diagnostics.get("insert_arm_pre_cap_max_abs_command_delta_rad")
+        ),
+        "insert_arm_command_clamped_joint_count": copied(
+            diagnostics.get("insert_arm_command_clamped_joint_count")
+        ),
+        "insert_arm_reference_clamped_joint_count": copied(
+            diagnostics.get("insert_arm_reference_clamped_joint_count")
+        ),
+        "insert_arm_minimum_position_headroom_rad": copied(
+            diagnostics.get("insert_arm_minimum_position_headroom_rad")
+        ),
+        "insert_arm_gravity_position_bias_rad": copied(
+            diagnostics.get("insert_arm_gravity_position_bias_rad")
+        ),
+        "insert_arm_position_headroom_rad": copied(
+            diagnostics.get("insert_arm_position_headroom_rad")
+        ),
+        "insert_arm_joint_current_before_rad": copied(
+            diagnostics.get("insert_arm_joint_current_before_rad")
+        ),
+        "insert_arm_raw_command_after_rad": copied(
+            diagnostics.get("insert_arm_raw_command_after_rad")
+        ),
+        "insert_arm_stored_reference_after_rad": copied(
+            diagnostics.get("insert_arm_stored_reference_after_rad")
+        ),
+        "insert_arm_raw_lower_rad": copied(
+            diagnostics.get("insert_arm_raw_lower_rad")
+        ),
+        "insert_arm_raw_upper_rad": copied(
+            diagnostics.get("insert_arm_raw_upper_rad")
+        ),
     }
 
 
@@ -697,6 +735,142 @@ def bounded_persistent_joint_reference(
         tensor(next_active),
         tensor(next_fixed),
         tensor_diagnostics,
+    )
+
+
+def bounded_insert_arm_references(
+    *,
+    current: Any,
+    command: Any,
+    stored_reference: Any,
+    physical_limits: Any,
+    stiffness: Any,
+    gravity: Any,
+    effort_limits: Any,
+    enabled: Any,
+    max_joint_delta_rad: float = INSERT_ARM_MAX_RAW_DELTA_RAD,
+):
+    """Bound source INSERT commands and stored references independently."""
+
+    torch_input = hasattr(current, "detach")
+
+    def as_numpy(value: Any) -> np.ndarray:
+        if hasattr(value, "detach"):
+            return value.detach().cpu().numpy()
+        return np.asarray(value)
+
+    current_np = as_numpy(current)
+    command_np = as_numpy(command)
+    reference_np = as_numpy(stored_reference)
+    limits_np = as_numpy(physical_limits)
+    stiffness_np = as_numpy(stiffness)
+    gravity_np = as_numpy(gravity)
+    effort_np = as_numpy(effort_limits)
+    enabled_np = as_numpy(enabled).astype(bool, copy=False)
+    batch = current_np.shape[0] if current_np.ndim == 2 else 0
+    arm_dof = 2 * ARM_DOF
+    expected = (batch, arm_dof)
+    if batch == 0 or current_np.shape != expected:
+        raise ValueError("INSERT arm bounds require B x 14 current joints")
+    for name, value in (
+        ("command", command_np),
+        ("stored reference", reference_np),
+        ("stiffness", stiffness_np),
+        ("gravity", gravity_np),
+        ("effort limits", effort_np),
+    ):
+        if value.shape != expected:
+            raise ValueError(f"INSERT arm {name} must have shape B x 14")
+    if limits_np.shape != (batch, arm_dof, 2):
+        raise ValueError("INSERT arm limits must have shape B x 14 x 2")
+    if enabled_np.shape != (batch,):
+        raise ValueError("INSERT arm enabled mask must have shape B")
+    numeric = (
+        current_np,
+        command_np,
+        reference_np,
+        limits_np,
+        stiffness_np,
+        gravity_np,
+        effort_np,
+    )
+    if any(not np.isfinite(value).all() for value in numeric):
+        raise RuntimeError("INSERT arm bound inputs must be finite")
+    if np.any(stiffness_np <= 0) or np.any(effort_np <= 0):
+        raise RuntimeError("INSERT arm bounds require positive drive limits")
+    if (
+        not isinstance(max_joint_delta_rad, (int, float))
+        or not np.isfinite(max_joint_delta_rad)
+        or max_joint_delta_rad <= 0
+    ):
+        raise ValueError("INSERT arm maximum joint delta must be positive")
+
+    gravity_bias = gravity_np / stiffness_np
+    raw_lower = limits_np[:, :, 0] + np.maximum(-gravity_bias, 0.0)
+    raw_upper = limits_np[:, :, 1] - np.maximum(gravity_bias, 0.0)
+    if np.any(raw_lower >= raw_upper):
+        raise RuntimeError("INSERT gravity reservation leaves no arm range")
+    headroom = np.maximum(effort_np - np.abs(gravity_np), 0.0) / stiffness_np
+    headroom = np.minimum(headroom, max_joint_delta_rad)
+    lower = np.maximum(raw_lower, current_np - headroom)
+    upper = np.minimum(raw_upper, current_np + headroom)
+    if np.any((lower > upper) & enabled_np[:, None]):
+        raise RuntimeError("INSERT arm has no feasible raw target window")
+
+    bounded_command = np.array(command_np, copy=True)
+    bounded_reference = np.array(reference_np, copy=True)
+    command_candidate = np.maximum(np.minimum(command_np, upper), lower)
+    reference_candidate = np.maximum(np.minimum(reference_np, upper), lower)
+    bounded_command[enabled_np] = command_candidate[enabled_np]
+    bounded_reference[enabled_np] = reference_candidate[enabled_np]
+    tolerance = np.finfo(current_np.dtype).eps * 16.0
+    command_clamped = enabled_np[:, None] & ~np.isclose(
+        bounded_command, command_np, rtol=0.0, atol=tolerance
+    )
+    reference_clamped = enabled_np[:, None] & ~np.isclose(
+        bounded_reference, reference_np, rtol=0.0, atol=tolerance
+    )
+    pre_cap_delta = np.max(np.abs(command_np - current_np), axis=1)
+    diagnostics: dict[str, Any] = {
+        "insert_arm_raw_cap_active": enabled_np.copy(),
+        "insert_arm_pre_cap_max_abs_command_delta_rad": np.where(
+            enabled_np, pre_cap_delta, 0.0
+        ),
+        "insert_arm_command_clamped_joint_count": np.count_nonzero(
+            command_clamped, axis=1
+        ),
+        "insert_arm_reference_clamped_joint_count": np.count_nonzero(
+            reference_clamped, axis=1
+        ),
+        "insert_arm_minimum_position_headroom_rad": np.where(
+            enabled_np, np.min(headroom, axis=1), 0.0
+        ),
+        "insert_arm_gravity_position_bias_rad": gravity_bias.copy(),
+        "insert_arm_position_headroom_rad": headroom.copy(),
+        "insert_arm_joint_current_before_rad": current_np.copy(),
+        "insert_arm_raw_command_after_rad": bounded_command.copy(),
+        "insert_arm_stored_reference_after_rad": bounded_reference.copy(),
+        "insert_arm_raw_lower_rad": raw_lower.copy(),
+        "insert_arm_raw_upper_rad": raw_upper.copy(),
+    }
+    if not torch_input:
+        return bounded_command, bounded_reference, diagnostics
+
+    import torch
+
+    def tensor(value: np.ndarray):
+        if np.issubdtype(value.dtype, np.bool_):
+            dtype = torch.bool
+        elif np.issubdtype(value.dtype, np.integer):
+            dtype = torch.long
+        else:
+            dtype = current.dtype
+        return torch.as_tensor(value, device=current.device, dtype=dtype)
+
+    return (
+        tensor(bounded_command),
+        tensor(bounded_reference),
+        {key: tensor(value) for key, value in diagnostics.items()},
     )
 
 
@@ -1059,6 +1233,7 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 self.num_envs, dtype=torch.bool, device=self.device
             )
             self._height_last_coupled_diagnostics = None
+            self._height_last_insert_cap_diagnostics = None
             self._height_last_motion_diagnostics = None
             controlled_current = self.robot.data.joint_pos[
                 :, self._height_controlled_joint_ids
@@ -1130,6 +1305,34 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 dtype=self.robot.data.joint_pos.dtype,
             ).expand(self.num_envs, -1)
 
+        def _bound_insert_arm_targets(self, insertion) -> None:
+            if not torch.any(insertion):
+                self._height_last_insert_cap_diagnostics = None
+                return
+            joint_ids = self._arm_joint_ids
+            current = self.robot.data.joint_pos[:, joint_ids]
+            bounded_command, bounded_reference, diagnostics = (
+                bounded_insert_arm_references(
+                    current=current,
+                    command=self._joint_targets[:, joint_ids],
+                    stored_reference=self._insert_joint_targets,
+                    physical_limits=self.robot.data.soft_joint_pos_limits[
+                        :, joint_ids
+                    ],
+                    stiffness=self.robot.data.joint_stiffness[:, joint_ids],
+                    gravity=self.robot.root_physx_view.get_gravity_compensation_forces()[
+                        :, joint_ids
+                    ],
+                    effort_limits=self.robot.data.joint_effort_limits[:, joint_ids],
+                    enabled=insertion,
+                )
+            )
+            command = self._joint_targets[:, joint_ids]
+            command[insertion] = bounded_command[insertion]
+            self._joint_targets[:, joint_ids] = command
+            self._insert_joint_targets[insertion] = bounded_reference[insertion]
+            self._height_last_insert_cap_diagnostics = diagnostics
+
         def _pre_physics_step(self, actions) -> None:
             active_before = self._phase <= int(AssemblyPhase.ALIGN)
             if torch.any(active_before) and torch.any(actions[active_before].abs() > 1.0e-9):
@@ -1137,6 +1340,9 @@ def make_height_controller_env_type(base_cls: type) -> type:
                     "height coupled controller accepts zero residual actions before INSERT"
                 )
             super()._pre_physics_step(actions)
+            self._bound_insert_arm_targets(
+                self._phase == int(AssemblyPhase.INSERT)
+            )
             retry_changed = (
                 self._retry_count != self._height_alignment_integral_retry_count
             )
@@ -1346,7 +1552,11 @@ def make_height_controller_env_type(base_cls: type) -> type:
                     coupled_control_active=self._height_last_coupled_active,
                     controlled_joint_current=self.robot.data.joint_pos[:, joint_ids],
                     controlled_joint_targets=self._joint_targets[:, joint_ids],
-                    coupled_diagnostics=self._height_last_coupled_diagnostics,
+                    coupled_diagnostics=(
+                        self._height_last_coupled_diagnostics
+                        if self._height_last_coupled_diagnostics is not None
+                        else self._height_last_insert_cap_diagnostics
+                    ),
                 )
                 ee_body_ids = [self._left_ee_body_id, self._right_ee_body_id]
                 ee_quaternion_after = self.robot.data.body_quat_w[:, ee_body_ids]
@@ -1385,6 +1595,7 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 self._height_last_coupled_active[env_ids] = False
                 self._height_last_vertical_lift_active[env_ids] = False
                 self._height_last_coupled_diagnostics = None
+                self._height_last_insert_cap_diagnostics = None
                 self._height_last_motion_diagnostics = None
                 self._height_clearance_posture_reached[env_ids] = False
             if hasattr(self, "_height_alignment_integral_active"):
@@ -1423,6 +1634,20 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 "coupled_control_begins_after_measured_joint_clearance": True,
                 "pregrasp_vertical_only_until_measured_lift": True,
                 "insert_owner": "frozen_rj45_controller_with_torso_hold",
+                "insert_arm_raw_cap_enabled": True,
+                "insert_arm_joint_order": "7_left_arm_7_right_arm",
+                "insert_arm_joint_names": [
+                    self.robot.joint_names[joint_id]
+                    for joint_id in self._arm_joint_ids
+                ],
+                "insert_arm_max_raw_delta_rad": INSERT_ARM_MAX_RAW_DELTA_RAD,
+                "insert_arm_raw_cap_semantics": (
+                    "current_plus_minus_min_remaining_effort_headroom_0p005_"
+                    "intersect_gravity_reserved_raw_physical_limits"
+                ),
+                "insert_arm_command_reference_independent_clamp": True,
+                "insert_arm_active_set": False,
+                "insert_arm_source_controller_preserved": True,
                 "residual_policy_before_insert": False,
                 "simultaneous_bimanual_pickup": True,
                 "sequential_pickup_implemented": False,
@@ -1507,10 +1732,12 @@ __all__ = [
     "ARM_DOF",
     "CLEARANCE_POSTURE_TOLERANCE_RAD",
     "CONTROLLED_DOF",
+    "INSERT_ARM_MAX_RAW_DELTA_RAD",
     "TASK_DOF",
     "TORSO_1_CONTROLLED_INDEX",
     "CoupledControllerConfig",
     "alignment_settle_mask",
+    "bounded_insert_arm_references",
     "bounded_joint_targets",
     "bounded_persistent_joint_reference",
     "bounded_posture_targets",
