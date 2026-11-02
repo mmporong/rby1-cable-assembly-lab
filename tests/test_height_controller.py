@@ -865,6 +865,7 @@ def test_controller_state_keeps_uncomputed_coupled_fields_none_during_lift():
     assert state["vertical_lift_target_positions_world_m"] is None
     assert state["vertical_lift_target_quaternions_world_wxyz"] is None
     assert state["vertical_lift_target_saturation_active_set"] is None
+    assert state["coupled_target_saturation_active_set"] is None
     assert state["minimum_position_headroom_rad"] is None
     assert state["minimum_position_headroom_joint_index"] is None
     assert state["common_scale"] is None
@@ -1247,14 +1248,14 @@ def test_vertical_lift_pose_twist_closes_xyz_and_rotation_only_for_lift_rows():
         assert np.array_equal(value, original)
 
 
-def test_target_saturation_is_limited_to_align_and_vertical_lift_rows():
-    phase = np.asarray([0, 0, 3, 2, 4])
-    lifting = np.asarray([True, False, False, False, False])
+def test_target_saturation_covers_coupled_rows_and_excludes_insert():
+    phase = np.asarray([0, 0, 1, 2, 3, 4, 7])
+    coupled = np.asarray([False, True, True, True, True, True, True])
     assert coupled_target_saturation_mask(
         phase,
-        lifting,
-        align_phase=3,
-    ).tolist() == [True, False, True, False, False]
+        coupled,
+        insert_phase=4,
+    ).tolist() == [False, True, True, True, True, False, False]
 
 
 def test_alignment_settle_requires_align_and_both_hands_inside_pose_error_gate():

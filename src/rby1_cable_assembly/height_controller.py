@@ -445,15 +445,15 @@ def vertical_lift_pose_twist(
 
 def coupled_target_saturation_mask(
     phase: Any,
-    vertical_lift_active: Any,
+    coupled_control_active: Any,
     *,
-    align_phase: int,
+    insert_phase: int,
 ):
-    """Enable boundary-hold re-solving only for ALIGN and vertical lift."""
+    """Enable boundary-hold re-solving for every coupled pre-INSERT row."""
 
-    if phase.shape != vertical_lift_active.shape:
+    if phase.shape != coupled_control_active.shape:
         raise ValueError("target saturation masks must have matching shapes")
-    return (phase == align_phase) | vertical_lift_active
+    return coupled_control_active & (phase < insert_phase)
 
 
 def alignment_settle_mask(
@@ -532,6 +532,9 @@ def controller_state_snapshot(
         ),
         "vertical_lift_target_saturation_active_set": copied(
             diagnostics.get("vertical_lift_target_saturation_active_set")
+        ),
+        "coupled_target_saturation_active_set": copied(
+            diagnostics.get("coupled_target_saturation_active_set")
         ),
         "coupled_control_active": copied(coupled_control_active),
         "controlled_joint_current_rad": copied(controlled_joint_current),
@@ -1646,8 +1649,8 @@ def make_height_controller_env_type(base_cls: type) -> type:
                 position_headroom=headroom,
                 target_saturation_active=coupled_target_saturation_mask(
                     self._phase,
-                    lifting_vertically,
-                    align_phase=int(AssemblyPhase.ALIGN),
+                    active,
+                    insert_phase=int(AssemblyPhase.INSERT),
                 ),
                 return_diagnostics=True,
             )
@@ -1666,6 +1669,7 @@ def make_height_controller_env_type(base_cls: type) -> type:
             diagnostics["vertical_lift_target_saturation_active_set"] = (
                 lifting_vertically.clone()
             )
+            diagnostics["coupled_target_saturation_active_set"] = active.clone()
             diagnostics["near_alignment_nullspace_disabled"] = (
                 settling_alignment.clone()
             )
@@ -1847,6 +1851,10 @@ def make_height_controller_env_type(base_cls: type) -> type:
                     "entry_measured_wrist_xy_quaternion_with_safe_world_z"
                 ),
                 "vertical_lift_target_saturation_active_set": True,
+                "coupled_target_saturation_active_set": True,
+                "coupled_target_saturation_scope": (
+                    "measured_clearance_pregrasp_close_check_lift_align"
+                ),
                 "insert_owner": "frozen_rj45_controller_with_torso_hold",
                 "insert_arm_raw_cap_enabled": True,
                 "insert_arm_joint_order": "7_left_arm_7_right_arm",
