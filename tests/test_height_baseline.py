@@ -6,8 +6,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from rby1_cable_assembly import height_baseline
 from rby1_cable_assembly.assets import file_sha256
-from rby1_cable_assembly.height_baseline import rewrite_height_report, verified_file_provenance
+from rby1_cable_assembly.height_baseline import (
+    rewrite_height_report,
+    verified_file_provenance,
+)
 
 
 def _case():
@@ -73,3 +77,25 @@ def test_height_report_records_layout_provenance_under_source(tmp_path: Path):
     assert report["source"]["layout_config_sha256_before"] == layout["sha256_before"]
     assert report["source"]["layout_config_sha256_after"] == layout["sha256_after"]
     assert report["source"]["layout_config_immutable"] is True
+
+
+def test_height_presentation_cli_defaults_to_1080p(monkeypatch, tmp_path: Path):
+    args = height_baseline._arguments([
+        "--source-root", str(tmp_path),
+        "--layout-config", str(tmp_path / "layout.json"),
+        "--output-dir", str(tmp_path / "out"),
+        "--record-video", "--video-presentation",
+    ])
+    assert args.record_video
+    assert args.video_presentation
+    assert args.video_resolution == "1920x1080"
+
+
+def test_height_presentation_cli_requires_video_recorder(tmp_path: Path):
+    with pytest.raises(SystemExit):
+        height_baseline._arguments([
+            "--source-root", str(tmp_path),
+            "--layout-config", str(tmp_path / "layout.json"),
+            "--output-dir", str(tmp_path / "out"),
+            "--video-presentation",
+        ])

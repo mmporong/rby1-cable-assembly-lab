@@ -224,9 +224,251 @@ def test_video_and_no_cable_cli_contract(monkeypatch, tmp_path: Path):
     args = baseline._arguments()
     assert args.cable_mode == "none"
     assert args.record_video
+    assert not args.video_presentation
     assert args.render_every == 7
     assert baseline.VIDEO_RESOLUTIONS[args.video_resolution] == (640, 360)
     assert args.video_fps == 24
+
+
+def test_presentation_video_is_opt_in_and_defaults_to_actual_1080p(
+    monkeypatch, tmp_path: Path
+):
+    monkeypatch.setattr(sys, "argv", [
+        "baseline", "--source-root", str(tmp_path),
+        "--output-dir", str(tmp_path / "out"),
+        "--record-video", "--video-presentation",
+    ])
+    args = baseline._arguments()
+    assert args.record_video
+    assert args.video_presentation
+    assert args.video_resolution == "1920x1080"
+    assert baseline.VIDEO_RESOLUTIONS[args.video_resolution] == (1920, 1080)
+
+
+def test_presentation_video_rejects_missing_video_recorder(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(sys, "argv", [
+        "baseline", "--source-root", str(tmp_path),
+        "--output-dir", str(tmp_path / "out"), "--video-presentation",
+    ])
+    with pytest.raises(SystemExit):
+        baseline._arguments()
+
+
+def test_diagnostic_video_keeps_legacy_default_resolution(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(sys, "argv", [
+        "baseline", "--source-root", str(tmp_path),
+        "--output-dir", str(tmp_path / "out"), "--record-video",
+    ])
+    args = baseline._arguments()
+    assert not args.video_presentation
+    assert args.video_resolution == "960x540"
+
+
+def _presentation_snapshot(
+    *, phase_name="align", distance_m=0.18, midpoint=(0.4, 0.0, 0.9), grip=True
+):
+    half = distance_m * 0.5
+    socket = [midpoint[0], midpoint[1] + half, midpoint[2], 1.0, 0.0, 0.0, 0.0]
+    plug = [midpoint[0], midpoint[1] - half, midpoint[2], 1.0, 0.0, 0.0, 0.0]
+    phase_codes = {"align": 3, "insert": 4, "retract": 5, "abort": 7}
+    return {
+        "phase": np.asarray([phase_codes[phase_name]]),
+        "phase_name_by_code": {value: key for key, value in phase_codes.items()},
+        "object_order": ["socket", "plug"],
+        "object_poses_world_wxyz": np.asarray([[socket, plug]]),
+        "grip_proven": np.asarray([[grip, grip]]),
+    }
+
+
+def test_presentation_camera_uses_three_capture_gate_and_return_hysteresis():
+    selector = baseline.PresentationCameraSelector()
+    goal = (0.4, 0.0, 0.9)
+    first = selector.observe(_presentation_snapshot(), goal)
+    second = selector.observe(_presentation_snapshot(), goal)
+    third = selector.observe(_presentation_snapshot(), goal)
+    assert [first["camera_name"], second["camera_name"], third["camera_name"]] == [
+        "wide", "wide", "close",
+    ]
+    assert third["eligible_capture_streak"] == 3
+    assert third["camera_changed"]
+    assert third["measurement"]["grip_proven_both"]
+    assert third["measurement"]["object_root_distance_m"] == pytest.approx(0.18)
+
+    held = selector.observe(_presentation_snapshot(distance_m=0.25), goal)
+    assert held["camera_name"] == "close"
+    returned = selector.observe(_presentation_snapshot(distance_m=0.28), goal)
+    assert returned["camera_name"] == "wide"
+    assert returned["camera_changed"]
+
+
+def test_presentation_camera_returns_on_abort_and_rejects_wrong_object_order():
+    selector = baseline.PresentationCameraSelector()
+    goal = (0.4, 0.0, 0.9)
+    for _ in range(3):
+        selector.observe(_presentation_snapshot(), goal)
+    aborted = selector.observe(_presentation_snapshot(phase_name="abort"), goal)
+    assert aborted["camera_name"] == "wide"
+    bad = _presentation_snapshot()
+    bad["object_order"] = ["plug", "socket"]
+    with pytest.raises(RuntimeError, match="object_order"):
+        selector.observe(bad, goal)
+
+
+def test_presentation_close_camera_tracks_assembly_height_without_changing_wide():
+    wide = baseline.presentation_camera_pose("wide", (0.4, 0.0, 1.1))
+    close = baseline.presentation_camera_pose("close", (0.4, 0.0, 1.1))
+    assert wide == baseline.PRESENTATION_CAMERAS["wide"]
+    assert close["eye_world_m"] == pytest.approx((1.55, 0.06, 1.42))
+    assert close["lookat_world_m"] == pytest.approx((0.40, 0.00, 1.10))
+
+
+def test_ground_visual_edit_guard_rejects_any_protected_change():
+    fingerprint = {
+        "collision_prims": [{"path": "/World/Ground/Plane", "collision_enabled": True}],
+        "purpose_attributes": [{"path": "/World/Ground/Plane", "purpose": "default"}],
+        "physics_material_bindings": [],
+    }
+    baseline.assert_ground_protected_unchanged(fingerprint, dict(fingerprint))
+    changed = {**fingerprint, "collision_prims": [
+        {"path": "/World/Ground/Plane", "collision_enabled": False}
+    ]}
+    with pytest.raises(RuntimeError, match="changed collider"):
+        baseline.assert_ground_protected_unchanged(fingerprint, changed)
+
+
+def test_presentation_ground_authors_universal_material_without_physics_changes():
+    from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
+
+    stage = Usd.Stage.CreateInMemory()
+    ground = UsdGeom.Xform.Define(stage, "/World/Ground")
+    plane = UsdGeom.Mesh.Define(stage, "/World/Ground/Plane")
+    plane.CreatePurposeAttr("render")
+    collision = UsdPhysics.CollisionAPI.Apply(plane.GetPrim())
+    collision.CreateCollisionEnabledAttr(True)
+    physics_material = UsdShade.Material.Define(stage, "/World/PhysicsGround")
+    UsdShade.MaterialBindingAPI.Apply(plane.GetPrim()).Bind(
+        physics_material, materialPurpose="physics"
+    )
+    before = baseline._ground_protected_fingerprint(stage, str(ground.GetPath()))
+
+    report = baseline.apply_presentation_ground_material(stage)
+
+    after = baseline._ground_protected_fingerprint(stage, str(ground.GetPath()))
+    assert before == after
+    assert report["protected_fingerprint_equal"]
+    assert report["collision_or_physics_material_changed"] is False
+    assert collision.GetCollisionEnabledAttr().Get() is True
+    assert plane.GetPurposeAttr().Get() == "render"
+    assert plane.GetPrim().GetRelationship("material:binding:physics").GetTargets() == [
+        physics_material.GetPath()
+    ]
+    assert plane.GetPrim().GetRelationship("material:binding").GetTargets() == [
+        stage.GetPrimAtPath(baseline.PRESENTATION_GROUND["material_path"]).GetPath()
+    ]
+    material = UsdShade.Material(
+        stage.GetPrimAtPath(baseline.PRESENTATION_GROUND["material_path"])
+    )
+    surface_source = material.ComputeSurfaceSource()
+    assert surface_source[0]
+    assert surface_source[0].GetPrim().GetPath() == material.GetPath().AppendChild("Surface")
+    bound_visual_material = UsdShade.MaterialBindingAPI(plane).ComputeBoundMaterial()
+    assert bound_visual_material[0].GetPath() == material.GetPath()
+    bound_physics_material = UsdShade.MaterialBindingAPI(plane).ComputeBoundMaterial(
+        materialPurpose="physics"
+    )
+    assert bound_physics_material[0].GetPath() == physics_material.GetPath()
+
+
+class _TerminalHookEnv:
+    num_envs = 1
+
+    def __init__(self, events):
+        self.events = events
+        self.extras = {
+            "terminal_snapshot": {
+                "terminal_mask": np.asarray([True]),
+                "phase": np.asarray([7]),
+            }
+        }
+
+    def _get_dones(self):
+        self.events.append("dones")
+        return np.asarray([True]), np.asarray([False])
+
+    def step(self):
+        result = self._get_dones()
+        self.events.append("reward")
+        self.events.append("reset")
+        return result
+
+
+class _TerminalHookRecorder:
+    def __init__(self, events, *, fail=False):
+        self.events = events
+        self.fail = fail
+        self.calls = []
+
+    def capture(self, control_step, snapshot):
+        self.events.append("capture")
+        self.calls.append((control_step, snapshot))
+        if self.fail:
+            raise RuntimeError("capture failed")
+
+
+def test_terminal_frame_hook_captures_before_reward_reset_and_without_duplicates():
+    events = []
+    env = _TerminalHookEnv(events)
+    recorder = _TerminalHookRecorder(events)
+    assert "_get_dones" not in env.__dict__
+    with baseline.terminal_frame_capture(env, recorder) as hook:
+        hook.control_step = 17
+        result = env.step()
+        env._get_dones()
+    assert np.array_equal(result[0], np.asarray([True]))
+    assert events[:4] == ["dones", "capture", "reward", "reset"]
+    assert len(recorder.calls) == 1
+    assert hook.captured_control_steps == [17]
+    assert "_get_dones" not in env.__dict__
+
+
+def test_terminal_frame_hook_restores_existing_shadow_after_capture_exception():
+    events = []
+    env = _TerminalHookEnv(events)
+    previous = env._get_dones
+    env._get_dones = previous
+    recorder = _TerminalHookRecorder(events, fail=True)
+    with (
+        pytest.raises(RuntimeError, match="capture failed"),
+        baseline.terminal_frame_capture(env, recorder) as hook,
+    ):
+        hook.control_step = 4
+        env.step()
+    assert env.__dict__["_get_dones"] is previous
+
+
+def test_terminal_frame_hook_fails_closed_without_terminal_snapshot_and_restores():
+    events = []
+    env = _TerminalHookEnv(events)
+    env.extras = {}
+    recorder = _TerminalHookRecorder(events)
+    with (
+        pytest.raises(RuntimeError, match="terminal_snapshot"),
+        baseline.terminal_frame_capture(env, recorder) as hook,
+    ):
+        hook.control_step = 5
+        env.step()
+    assert "_get_dones" not in env.__dict__
+    assert recorder.calls == []
+
+
+def test_terminal_frame_hook_rejects_multiple_environments():
+    env = _TerminalHookEnv([])
+    env.num_envs = 2
+    with (
+        pytest.raises(ValueError, match="exactly one"),
+        baseline.terminal_frame_capture(env, _TerminalHookRecorder([])),
+    ):
+        pass
 
 
 def test_timed_video_manifest_uses_simulator_time_not_capture_count(tmp_path: Path):

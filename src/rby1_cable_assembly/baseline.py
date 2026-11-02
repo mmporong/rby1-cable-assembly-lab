@@ -10,7 +10,7 @@ import subprocess
 import sys
 import traceback
 from collections.abc import Sequence
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from itertools import pairwise
 from pathlib import Path
@@ -33,7 +33,34 @@ VIDEO_CAMERA = {
     "eye_world_m": (2.35, -2.1, 1.75),
     "lookat_world_m": (0.35, 0.0, 0.86),
 }
-VIDEO_RESOLUTIONS = {"640x360": (640, 360), "960x540": (960, 540)}
+PRESENTATION_CAMERAS = {
+    "wide": {
+        "eye_world_m": (2.60, 0.10, 1.58),
+        "lookat_world_m": (0.35, 0.00, 0.82),
+    },
+    "close": {
+        "eye_world_m": (1.55, 0.06, 1.22),
+        "lookat_world_m": (0.40, 0.00, 0.90),
+        "reference_assembly_z_m": 0.90,
+    },
+}
+PRESENTATION_GATE = {
+    "enter_distance_m": 0.20,
+    "enter_midpoint_distance_m": 0.15,
+    "enter_consecutive_captures": 3,
+    "return_distance_m": 0.28,
+}
+PRESENTATION_GROUND = {
+    "root_path": "/World/Ground",
+    "material_path": "/World/BaselinePresentationLooks/SlateGround",
+    "rgb": (0.20, 0.23, 0.26),
+    "roughness": 0.75,
+}
+VIDEO_RESOLUTIONS = {
+    "640x360": (640, 360),
+    "960x540": (960, 540),
+    "1920x1080": (1920, 1080),
+}
 CONTROLLER_SNAPSHOT_FIELDS = (
     "terminal_mask", "timestamp_s", "phase", "phase_name_by_code",
     "object_order", "object_poses_world_wxyz", "ee_poses_world_wxyz",
@@ -78,8 +105,9 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--sample-every", type=int, default=10)
     parser.add_argument("--cable-mode", choices=("physical", "none"), default="physical")
     parser.add_argument("--record-video", action="store_true")
+    parser.add_argument("--video-presentation", action="store_true")
     parser.add_argument("--render-every", type=int, default=10)
-    parser.add_argument("--video-resolution", choices=tuple(VIDEO_RESOLUTIONS), default="960x540")
+    parser.add_argument("--video-resolution", choices=tuple(VIDEO_RESOLUTIONS))
     parser.add_argument("--video-fps", type=int, default=30)
     parser.add_argument("--require-success", action="store_true")
     parser.add_argument("--height-mode", choices=("nominal",), default="nominal")
@@ -92,6 +120,10 @@ def _arguments() -> argparse.Namespace:
         parser.error("--render-every must be positive")
     if args.video_fps <= 0:
         parser.error("--video-fps must be positive")
+    if args.video_presentation and not args.record_video:
+        parser.error("--video-presentation requires --record-video")
+    if args.video_resolution is None:
+        args.video_resolution = "1920x1080" if args.video_presentation else "960x540"
     return args
 
 
@@ -339,17 +371,336 @@ def validate_runtime_video(
             "decoded_near_end_frame": True, "near_end_seek_s": near_end_s}
 
 
+def presentation_camera_pose(
+    camera_name: str, assembly_goal_world_m: Sequence[float]
+) -> dict[str, tuple[float, float, float]]:
+    """Return one immutable presentation pose, shifted with assembly height."""
+
+    goal = np.asarray(assembly_goal_world_m, dtype=np.float64)
+    if goal.shape != (3,) or not np.isfinite(goal).all():
+        raise ValueError("presentation assembly goal must be a finite three-vector")
+    if camera_name not in PRESENTATION_CAMERAS:
+        raise ValueError(f"unknown presentation camera: {camera_name}")
+    source = PRESENTATION_CAMERAS[camera_name]
+    eye = np.asarray(source["eye_world_m"], dtype=np.float64)
+    lookat = np.asarray(source["lookat_world_m"], dtype=np.float64)
+    if camera_name == "close":
+        delta_z = goal[2] - float(source["reference_assembly_z_m"])
+        eye[2] += delta_z
+        lookat[2] += delta_z
+    return {
+        "eye_world_m": tuple(float(value) for value in eye),
+        "lookat_world_m": tuple(float(value) for value in lookat),
+    }
+
+
+def presentation_snapshot_measurements(
+    snapshot: dict[str, Any], assembly_goal_world_m: Sequence[float]
+) -> dict[str, Any]:
+    """Read the camera gate from recorded simulator state without changing it."""
+
+    if not isinstance(snapshot, dict):
+        raise TypeError("presentation camera requires a controller snapshot")
+    order = _json_value(snapshot.get("object_order"))
+    if isinstance(order, list) and len(order) == 1 and isinstance(order[0], list):
+        order = order[0]
+    if order != ["socket", "plug"]:
+        raise RuntimeError("presentation camera requires object_order ['socket', 'plug']")
+    poses = np.asarray(_json_value(snapshot.get("object_poses_world_wxyz")), dtype=np.float64)
+    if poses.shape == (1, 2, 7):
+        poses = poses[0]
+    if poses.shape != (2, 7) or not np.isfinite(poses).all():
+        raise RuntimeError("presentation camera requires finite socket/plug root poses")
+    grip = np.asarray(_json_value(snapshot.get("grip_proven")), dtype=bool)
+    if grip.shape == (1, 2):
+        grip = grip[0]
+    if grip.shape != (2,):
+        raise RuntimeError("presentation camera requires two measured grip_proven values")
+    goal = np.asarray(assembly_goal_world_m, dtype=np.float64)
+    if goal.shape != (3,) or not np.isfinite(goal).all():
+        raise ValueError("presentation assembly goal must be a finite three-vector")
+    phase_code = int(_env_scalar(snapshot.get("phase")))
+    names = _json_value(snapshot.get("phase_name_by_code", {}))
+    phase_name = str(names.get(str(phase_code), names.get(phase_code, "unknown"))).lower()
+    socket, plug = poses[0, :3], poses[1, :3]
+    midpoint = (socket + plug) * 0.5
+    return {
+        "phase_code": phase_code,
+        "phase_name": phase_name,
+        "grip_proven_both": bool(np.all(grip)),
+        "object_root_distance_m": float(np.linalg.norm(socket - plug)),
+        "object_midpoint_world_m": midpoint.tolist(),
+        "midpoint_to_assembly_goal_m": float(np.linalg.norm(midpoint - goal)),
+    }
+
+
+class PresentationCameraSelector:
+    """Three-capture entry gate with a wider return hysteresis."""
+
+    def __init__(self) -> None:
+        self.camera_name = "wide"
+        self.eligible_capture_streak = 0
+        self.cut_count = 0
+
+    def observe(
+        self, snapshot: dict[str, Any] | None, assembly_goal_world_m: Sequence[float]
+    ) -> dict[str, Any]:
+        if snapshot is None:
+            return {
+                "camera_name": self.camera_name,
+                "eligible_capture": False,
+                "eligible_capture_streak": self.eligible_capture_streak,
+                "camera_changed": False,
+                "measurement": None,
+            }
+        measurement = presentation_snapshot_measurements(snapshot, assembly_goal_world_m)
+        previous = self.camera_name
+        if self.camera_name == "close":
+            if (
+                measurement["phase_name"] == "abort"
+                or measurement["object_root_distance_m"]
+                >= PRESENTATION_GATE["return_distance_m"]
+            ):
+                self.camera_name = "wide"
+                self.eligible_capture_streak = 0
+        else:
+            eligible = (
+                measurement["phase_name"] in {"align", "insert"}
+                and measurement["grip_proven_both"]
+                and measurement["object_root_distance_m"]
+                <= PRESENTATION_GATE["enter_distance_m"]
+                and measurement["midpoint_to_assembly_goal_m"]
+                <= PRESENTATION_GATE["enter_midpoint_distance_m"]
+            )
+            self.eligible_capture_streak = (
+                self.eligible_capture_streak + 1 if eligible else 0
+            )
+            if (
+                self.eligible_capture_streak
+                >= PRESENTATION_GATE["enter_consecutive_captures"]
+            ):
+                self.camera_name = "close"
+        changed = self.camera_name != previous
+        if changed:
+            self.cut_count += 1
+        return {
+            "camera_name": self.camera_name,
+            "eligible_capture": bool(
+                measurement["phase_name"] in {"align", "insert"}
+                and measurement["grip_proven_both"]
+                and measurement["object_root_distance_m"]
+                <= PRESENTATION_GATE["enter_distance_m"]
+                and measurement["midpoint_to_assembly_goal_m"]
+                <= PRESENTATION_GATE["enter_midpoint_distance_m"]
+            ),
+            "eligible_capture_streak": self.eligible_capture_streak,
+            "camera_changed": changed,
+            "measurement": measurement,
+        }
+
+
+def assert_ground_protected_unchanged(
+    before: dict[str, Any], after: dict[str, Any]
+) -> None:
+    """Fail closed if a presentation-only ground edit changes protected state."""
+
+    if before != after:
+        raise RuntimeError("presentation ground edit changed collider, purpose, or physics binding")
+
+
+def _ground_protected_fingerprint(stage: Any, ground_root_path: str) -> dict[str, Any]:
+    from pxr import Usd, UsdGeom, UsdPhysics
+
+    root = stage.GetPrimAtPath(ground_root_path)
+    if not root.IsValid():
+        raise RuntimeError(f"presentation ground root is unavailable: {ground_root_path}")
+    collisions = []
+    purposes = []
+    physics_bindings = []
+    for prim in Usd.PrimRange(root):
+        path = str(prim.GetPath())
+        imageable = UsdGeom.Imageable(prim)
+        if imageable:
+            purposes.append(
+                {
+                    "path": path,
+                    "purpose": str(imageable.GetPurposeAttr().Get() or "default"),
+                }
+            )
+        if prim.HasAPI(UsdPhysics.CollisionAPI):
+            enabled = UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get()
+            collisions.append(
+                {
+                    "path": path,
+                    "type": prim.GetTypeName(),
+                    "collision_enabled": True if enabled is None else bool(enabled),
+                }
+            )
+        relation = prim.GetRelationship("material:binding:physics")
+        if relation and relation.IsValid():
+            physics_bindings.append(
+                {
+                    "path": path,
+                    "targets": [str(target) for target in relation.GetTargets()],
+                }
+            )
+    if not collisions:
+        raise RuntimeError("presentation ground has no collision prim to protect")
+    return {
+        "collision_prims": sorted(collisions, key=lambda value: value["path"]),
+        "purpose_attributes": sorted(purposes, key=lambda value: value["path"]),
+        "physics_material_bindings": sorted(
+            physics_bindings, key=lambda value: value["path"]
+        ),
+    }
+
+
+def apply_presentation_ground_material(stage: Any) -> dict[str, Any]:
+    """Replace only the visible ground material and verify physics state."""
+
+    from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
+
+    root_path = PRESENTATION_GROUND["root_path"]
+    material_path = PRESENTATION_GROUND["material_path"]
+    if stage.GetPrimAtPath(material_path).IsValid():
+        raise RuntimeError(f"presentation ground material already exists: {material_path}")
+    before = _ground_protected_fingerprint(stage, root_path)
+    root = stage.GetPrimAtPath(root_path)
+    visual_prims = []
+    for prim in Usd.PrimRange(root):
+        gprim = UsdGeom.Gprim(prim)
+        if not gprim:
+            continue
+        imageable = UsdGeom.Imageable(prim)
+        if imageable.ComputeVisibility() == UsdGeom.Tokens.invisible:
+            continue
+        visual_prims.append(prim)
+    if not visual_prims:
+        raise RuntimeError("presentation ground has no visible Gprim for the slate material")
+    material = UsdShade.Material.Define(stage, material_path)
+    shader = UsdShade.Shader.Define(stage, material_path + "/Surface")
+    shader.CreateIdAttr("UsdPreviewSurface")
+    shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(
+        Gf.Vec3f(*PRESENTATION_GROUND["rgb"])
+    )
+    shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(
+        float(PRESENTATION_GROUND["roughness"])
+    )
+    shader.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(0.0)
+    material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
+    for prim in visual_prims:
+        UsdShade.MaterialBindingAPI.Apply(prim).Bind(material)
+    if material.GetPrim().HasAPI(UsdPhysics.CollisionAPI):
+        raise RuntimeError("presentation visual material unexpectedly has collision API")
+    expected_target = material.GetPath()
+    for prim in visual_prims:
+        relation = prim.GetRelationship("material:binding")
+        if not relation or relation.GetTargets() != [expected_target]:
+            raise RuntimeError(f"presentation ground material binding failed: {prim.GetPath()}")
+    after = _ground_protected_fingerprint(stage, root_path)
+    assert_ground_protected_unchanged(before, after)
+
+    def digest(value: dict[str, Any]) -> str:
+        payload = json.dumps(value, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    return {
+        "visual_only": True,
+        "ground_root_path": root_path,
+        "material_path": material_path,
+        "bound_visual_prim_paths": [str(prim.GetPath()) for prim in visual_prims],
+        "rgb": list(PRESENTATION_GROUND["rgb"]),
+        "roughness": PRESENTATION_GROUND["roughness"],
+        "grid_material_replaced": True,
+        "protected_fingerprint_before_sha256": digest(before),
+        "protected_fingerprint_after_sha256": digest(after),
+        "protected_fingerprint_equal": True,
+        "collision_or_physics_material_changed": False,
+    }
+
+
+class TerminalFrameCaptureHook:
+    """Capture one terminal snapshot inside `_get_dones`, before auto-reset."""
+
+    def __init__(self, env: Any, recorder: Any, original_get_dones: Any) -> None:
+        num_envs = getattr(env, "num_envs", None)
+        if num_envs is None:
+            num_envs = env.cfg.scene.num_envs
+        num_envs = int(num_envs)
+        if num_envs != 1:
+            raise ValueError("terminal frame capture requires exactly one environment")
+        self.env = env
+        self.recorder = recorder
+        self.original_get_dones = original_get_dones
+        self.control_step: int | None = None
+        self.captured_control_steps: list[int] = []
+
+    @property
+    def terminal_frame_captured(self) -> bool:
+        return bool(self.captured_control_steps)
+
+    def wrapped_get_dones(self):
+        result = self.original_get_dones()
+        if not isinstance(result, tuple) or len(result) != 2:
+            raise RuntimeError("terminal frame hook requires terminated/truncated tensors")
+        terminated, truncated = result
+        done = np.asarray(_json_value(terminated), dtype=bool) | np.asarray(
+            _json_value(truncated), dtype=bool
+        )
+        if bool(np.any(done)):
+            if self.control_step is None:
+                raise RuntimeError("terminal frame hook has no current control step")
+            snapshot = getattr(self.env, "extras", {}).get("terminal_snapshot")
+            if not isinstance(snapshot, dict) or not _single_true(
+                snapshot.get("terminal_mask")
+            ):
+                raise RuntimeError("done state omitted a valid terminal_snapshot")
+            if self.control_step not in self.captured_control_steps:
+                self.recorder.capture(self.control_step, snapshot)
+                self.captured_control_steps.append(self.control_step)
+        return result
+
+
+@contextmanager
+def terminal_frame_capture(env: Any, recorder: Any):
+    """Install and exactly restore the per-instance pre-reset capture hook."""
+
+    had_instance_attribute = "_get_dones" in env.__dict__
+    previous_instance_attribute = env.__dict__.get("_get_dones")
+    original_get_dones = env._get_dones
+    hook = TerminalFrameCaptureHook(env, recorder, original_get_dones)
+    env._get_dones = hook.wrapped_get_dones
+    try:
+        yield hook
+    finally:
+        if had_instance_attribute:
+            env._get_dones = previous_instance_attribute
+        else:
+            env.__dict__.pop("_get_dones", None)
+
+
 class RuntimeVideoRecorder:
     """Render-only RGB capture; no writer hooks or physics stepping."""
 
     def __init__(self, env: Any, output_dir: Path, resolution: tuple[int, int], fps: int,
-                 deadline_utc: datetime | None = None):
+                 deadline_utc: datetime | None = None, *, presentation: bool = False,
+                 assembly_goal_world_m: Sequence[float] | None = None):
         import omni.replicator.core as rep
         from isaacsim.core.utils.stage import get_current_stage
         from pxr import Gf, UsdGeom
 
         self.env, self.output_dir, self.resolution, self.fps = env, output_dir, resolution, fps
         self.deadline_utc = deadline_utc
+        self.presentation = bool(presentation)
+        if self.presentation and assembly_goal_world_m is None:
+            raise ValueError("presentation recording requires an assembly goal")
+        self.assembly_goal_world_m = (
+            None
+            if assembly_goal_world_m is None
+            else tuple(float(value) for value in assembly_goal_world_m)
+        )
+        self.camera_selector = PresentationCameraSelector() if self.presentation else None
+        self.camera_name = "wide" if self.presentation else "diagnostic"
         self.frames_dir = output_dir / "frames"
         self.frames_dir.mkdir(parents=True, exist_ok=False)
         self.timeline_path = output_dir / "timeline.jsonl"
@@ -359,19 +710,48 @@ class RuntimeVideoRecorder:
         self._closed = False
         rep.orchestrator.set_capture_on_play(False)
         stage = get_current_stage()
+        self.ground_report = (
+            apply_presentation_ground_material(stage) if self.presentation else None
+        )
         camera_path = "/World/BaselineRuntimeCamera"
         camera = UsdGeom.Camera.Define(stage, camera_path)
         camera.CreateFocalLengthAttr(30.0)
         camera.CreateHorizontalApertureAttr(36.0)
-        eye, lookat = Gf.Vec3d(*VIDEO_CAMERA["eye_world_m"]), Gf.Vec3d(*VIDEO_CAMERA["lookat_world_m"])
-        camera.AddTransformOp().Set(Gf.Matrix4d().SetLookAt(eye, lookat, Gf.Vec3d(0, 0, 1)).GetInverse())
+        self._camera_transform = camera.AddTransformOp()
+        self._Gf = Gf
+        self._set_camera(self.camera_name)
         self.render_product = rep.create.render_product(camera_path, resolution)
         self.annotator = rep.AnnotatorRegistry.get_annotator("rgb", device="cpu")
         self.annotator.attach([self.render_product])
 
+    def _camera_pose(self, camera_name: str) -> dict[str, tuple[float, float, float]]:
+        if camera_name == "diagnostic":
+            return {
+                "eye_world_m": tuple(VIDEO_CAMERA["eye_world_m"]),
+                "lookat_world_m": tuple(VIDEO_CAMERA["lookat_world_m"]),
+            }
+        return presentation_camera_pose(camera_name, self.assembly_goal_world_m)
+
+    def _set_camera(self, camera_name: str) -> None:
+        pose = self._camera_pose(camera_name)
+        eye = self._Gf.Vec3d(*pose["eye_world_m"])
+        lookat = self._Gf.Vec3d(*pose["lookat_world_m"])
+        matrix = self._Gf.Matrix4d().SetLookAt(
+            eye, lookat, self._Gf.Vec3d(0, 0, 1)
+        ).GetInverse()
+        self._camera_transform.Set(matrix)
+        self.camera_name = camera_name
+
     def capture(self, control_step: int, snapshot: dict[str, Any] | None) -> None:
         from PIL import Image
 
+        camera_gate = None
+        if self.camera_selector is not None:
+            camera_gate = self.camera_selector.observe(
+                snapshot, self.assembly_goal_world_m
+            )
+            if camera_gate["camera_name"] != self.camera_name:
+                self._set_camera(camera_gate["camera_name"])
         warmup = 16 if not self.frame_records else 1
         for _ in range(warmup):
             self.env.sim.render()
@@ -392,9 +772,17 @@ class RuntimeVideoRecorder:
             names = _json_value(snapshot.get("phase_name_by_code", {}))
             phase_name = names.get(str(phase_code), names.get(phase_code, "unknown"))
             timestamp = _env_scalar(snapshot.get("timestamp_s", [None]))
+        camera_pose = self._camera_pose(self.camera_name)
         record = {"frame_index": index, "control_step": control_step, "timestamp_s": timestamp,
                   "phase_code": phase_code, "phase_name": phase_name, "path": str(path),
                   "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        if self.presentation:
+            record.update({
+                "camera_name": self.camera_name,
+                "camera_eye_world_m": list(camera_pose["eye_world_m"]),
+                "camera_lookat_world_m": list(camera_pose["lookat_world_m"]),
+                "presentation_gate": camera_gate,
+            })
         _write_jsonl_record(self.timeline, record)
         self.frame_records.append(record)
 
@@ -426,10 +814,24 @@ class RuntimeVideoRecorder:
         finally:
             self.render_product.destroy()
             self._closed = True
+        camera_report = (
+            VIDEO_CAMERA
+            if not self.presentation
+            else {
+                "mode": "presentation_two_view_hard_cut",
+                "wide": presentation_camera_pose("wide", self.assembly_goal_world_m),
+                "close": presentation_camera_pose("close", self.assembly_goal_world_m),
+                "gate": PRESENTATION_GATE,
+                "cut_count": self.camera_selector.cut_count,
+                "final_camera_name": self.camera_name,
+            }
+        )
         return {"validated": True, "path": str(self.video_path),
                 "sha256": hashlib.sha256(self.video_path.read_bytes()).hexdigest(),
                 "frame_count": len(self.frame_records),
-                "resolution": list(self.resolution), "fps": self.fps, "camera": VIDEO_CAMERA,
+                "resolution": list(self.resolution), "fps": self.fps, "camera": camera_report,
+                "presentation_mode": self.presentation,
+                "presentation_ground": self.ground_report,
                 "sim_timeline_duration_s": expected_duration_s,
                 "encoder_tool": ffmpeg_source,
                 **validation,
@@ -603,6 +1005,7 @@ def _run(args, source_root: Path, task_path: Path, task: dict[str, Any]) -> int:
     max_speed = max_gap = None
     video_recorder = None
     video_report = None
+    terminal_capture_hook = None
     thresholds = {"forbidden_contact_force_n": float(cfg.forbidden_contact_force_n),
                   "hard_contact_force_n": float(cfg.hard_contact_force_n)}
     try:
@@ -618,6 +1021,12 @@ def _run(args, source_root: Path, task_path: Path, task: dict[str, Any]) -> int:
             video_recorder = RuntimeVideoRecorder(
                 env, args.output_dir / "video", VIDEO_RESOLUTIONS[args.video_resolution], args.video_fps,
                 args.deadline_utc,
+                presentation=args.video_presentation,
+                assembly_goal_world_m=(
+                    tuple(env.cfg.assembly_socket_goal_m)
+                    if args.video_presentation
+                    else None
+                ),
             )
             video_recorder.capture(0, None)
         with ExitStack() as stack:
@@ -627,10 +1036,16 @@ def _run(args, source_root: Path, task_path: Path, task: dict[str, Any]) -> int:
             cable_samples = (stack.enter_context(
                 (args.output_dir / "cable-samples.jsonl").open("x", encoding="utf-8")
             ) if args.cable_mode == "physical" else None)
+            if video_recorder is not None:
+                terminal_capture_hook = stack.enter_context(
+                    terminal_frame_capture(env, video_recorder)
+                )
             for step in range(1, maximum + 1):
                 if not _deadline_ok(args.deadline_utc):
                     raise RuntimeError("deadline UTC passed during nominal rollout")
                 actions = torch.zeros((1, int(cfg.action_space)), device=env.device)
+                if terminal_capture_hook is not None:
+                    terminal_capture_hook.control_step = step
                 _, _, terminated, truncated, extras = env.step(actions)
                 actual_steps, last_snapshot = step, extras.get("terminal_snapshot")
                 if not isinstance(last_snapshot, dict):
@@ -659,15 +1074,31 @@ def _run(args, source_root: Path, task_path: Path, task: dict[str, Any]) -> int:
                     completed = independent_success_from_snapshot(terminal or {})
                     break
         if video_recorder is not None:
+            if terminal_observed and (
+                terminal_capture_hook is None
+                or not terminal_capture_hook.terminal_frame_captured
+            ):
+                raise RuntimeError("terminal state was observed without a pre-reset video frame")
             video_report = video_recorder.finalize()
             video_report.update({
                 "render_every_control_steps": args.render_every,
                 "control_dt_s": dt,
                 "phase_change_frames": True,
                 "first_frame_after_reset_before_control": True,
-                "terminal_frame_captured": False if terminal_observed else None,
+                "terminal_frame_captured": (
+                    terminal_capture_hook.terminal_frame_captured
+                    if terminal_observed and terminal_capture_hook is not None
+                    else None
+                ),
+                "terminal_frame_control_steps": (
+                    terminal_capture_hook.captured_control_steps
+                    if terminal_capture_hook is not None
+                    else []
+                ),
                 "terminal_frame_note": (None if not terminal_observed else
-                    "terminal state remains in terminal_snapshot telemetry; DirectRLEnv resets before step returns"),
+                    "captured inside _get_dones after terminal snapshot creation and before DirectRLEnv auto-reset"),
+                "camera_switch_changes_physics_or_control": False,
+                "camera_gate_is_success_evaluator": False,
             })
         after = source_snapshot(assets)
         task_sha256_after = hashlib.sha256(task_path.read_bytes()).hexdigest()
@@ -682,6 +1113,10 @@ def _run(args, source_root: Path, task_path: Path, task: dict[str, Any]) -> int:
             if args.cable_mode == "physical"
             else "no physical cable was authored; this is a controller-only comparison"
         )
+        if args.video_presentation:
+            limitations.append(
+                "presentation camera cuts are not success evidence"
+            )
         report = {
             "schema_version": 1,
             "artifact_type": (ARTIFACT_TYPE if args.cable_mode == "physical" else NO_CABLE_ARTIFACT_TYPE),

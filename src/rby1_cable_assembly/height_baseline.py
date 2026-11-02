@@ -13,7 +13,6 @@ from . import baseline
 from .assets import file_sha256
 from .height_controller import make_height_controller_env_type
 
-
 ARTIFACT_TYPE = "height_case_zero_residual_rollout_with_physical_cable"
 NO_CABLE_ARTIFACT_TYPE = "height_case_zero_residual_rollout_without_physical_cable"
 
@@ -33,11 +32,11 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--sample-every", type=int, default=10)
     parser.add_argument("--cable-mode", choices=("physical", "none"), default="physical")
     parser.add_argument("--record-video", action="store_true")
+    parser.add_argument("--video-presentation", action="store_true")
     parser.add_argument("--render-every", type=int, default=10)
     parser.add_argument(
         "--video-resolution",
         choices=tuple(baseline.VIDEO_RESOLUTIONS),
-        default="960x540",
     )
     parser.add_argument("--video-fps", type=int, default=30)
     parser.add_argument("--require-success", action="store_true")
@@ -50,6 +49,12 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
         value = getattr(args, name)
         if value is not None and value <= 0:
             parser.error(f"--{name.replace('_', '-')} must be positive")
+    if args.video_presentation and not args.record_video:
+        parser.error("--video-presentation requires --record-video")
+    if args.video_resolution is None:
+        args.video_resolution = (
+            "1920x1080" if args.video_presentation else "960x540"
+        )
     # The reused frozen runner accepts this field but never selects another mode.
     args.height_mode = "nominal"
     return args
@@ -98,7 +103,7 @@ def rewrite_height_report(
         physical["condition"] = "selected_height_case_physical_cable"
     source = report.setdefault("source", {})
     if not isinstance(source, dict):
-        raise RuntimeError("shared baseline report omitted source provenance")
+        raise TypeError("shared baseline report omitted source provenance")
     layout_provenance = runtime_reports.get("layout_config")
     if layout_provenance is not None:
         source.update(
