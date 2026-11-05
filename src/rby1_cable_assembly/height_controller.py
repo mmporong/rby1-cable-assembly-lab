@@ -45,6 +45,7 @@ class CoupledControllerConfig:
     joint_limit_margin_rad: float = 1.0e-4
     preferred_joint_positions_rad: tuple[float, ...] | None = None
     workspace_torso_1_upper_rad: float | None = None
+    align_preferred_joint_positions_rad: tuple[float, ...] | None = None
 
     def __post_init__(self) -> None:
         values = (
@@ -64,6 +65,11 @@ class CoupledControllerConfig:
             and len(self.preferred_joint_positions_rad) != CONTROLLED_DOF
         ):
             raise ValueError("preferred posture must contain 20 joint positions")
+        if (
+            self.align_preferred_joint_positions_rad is not None
+            and len(self.align_preferred_joint_positions_rad) != CONTROLLED_DOF
+        ):
+            raise ValueError("align preferred posture must contain 20 joint positions")
         if (
             self.workspace_torso_1_upper_rad is not None
             and (
@@ -88,6 +94,9 @@ def controller_config(task_controller: dict[str, Any], fallback: Any) -> Coupled
     preferred = block.get("preferred_joint_positions_rad")
     if preferred is not None:
         preferred = tuple(float(value) for value in preferred)
+    align_preferred = block.get("align_preferred_joint_positions_rad")
+    if align_preferred is not None:
+        align_preferred = tuple(float(value) for value in align_preferred)
     return CoupledControllerConfig(
         damping=float(block.get("damping", fallback.dls_damping)),
         max_joint_delta_rad=float(
@@ -96,6 +105,7 @@ def controller_config(task_controller: dict[str, Any], fallback: Any) -> Coupled
         nullspace_gain=float(block.get("nullspace_gain", 0.05)),
         joint_limit_margin_rad=float(block.get("joint_limit_margin_rad", 1.0e-4)),
         preferred_joint_positions_rad=preferred,
+        align_preferred_joint_positions_rad=align_preferred,
         workspace_torso_1_upper_rad=(
             None
             if block.get("workspace_torso_1_upper_rad") is None
@@ -1410,9 +1420,18 @@ def make_height_controller_env_type(base_cls: type) -> type:
         def _preferred_posture(self, current):
             configured = self._height_controller_config.preferred_joint_positions_rad
             if configured is not None:
-                return torch.tensor(
+                preferred = torch.tensor(
                     configured, device=self.device, dtype=current.dtype
                 ).expand_as(current)
+                carrying = self._height_controller_config.align_preferred_joint_positions_rad
+                if carrying is None:
+                    return preferred
+                # Grasp and assembly postures differ a lot; one target would fight the other.
+                return torch.where(
+                    (self._phase >= int(AssemblyPhase.CHECK_LIFT)).unsqueeze(-1),
+                    torch.tensor(carrying, device=self.device, dtype=current.dtype).expand_as(current),
+                    preferred,
+                )
             if self._height_preferred_posture is None:
                 self._height_preferred_posture = current.detach().clone()
             return self._height_preferred_posture

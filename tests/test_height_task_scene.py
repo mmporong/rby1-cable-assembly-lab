@@ -77,6 +77,40 @@ def test_height_ik_tuning_changes_only_the_named_preferred_joint():
     assert tuned["preferred_joint_positions_rad"][14] == -0.6
 
 
+def test_grasp_frames_replace_the_frozen_frames_and_refresh_cached_heights():
+    case = select_height_case(REPO / "configs/task.json", case_id="height-d21d92c7e9b84f96")
+    frame = {"position_m": [0.0, -0.019, 0.0303], "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]}
+    tuned = replace(case, height_ik={"grasp_frames": {"right_grasp": frame}})
+    task = frozen_task()
+    before = deepcopy(task)
+    overrides = derive_case_overrides(tuned, task)
+    cfg = SimpleNamespace(rj45_task=task, plug=SimpleNamespace(init_state=SimpleNamespace()),
+                          socket=SimpleNamespace(init_state=SimpleNamespace()))
+    apply_case_overrides(cfg, task, overrides)
+    assert task["frames"]["right_grasp"] == frame
+    assert task["frames"]["left_grasp"] == before["frames"]["left_grasp"]
+    assert cfg.right_grasp_center_above_object_m == 0.0303
+    validate_allowlisted_diff(before, task)
+    bad = replace(case, height_ik={"grasp_frames": {"plug_tip": frame}})
+    task = frozen_task()
+    cfg.rj45_task = task
+    with pytest.raises(ValueError):
+        apply_case_overrides(cfg, task, derive_case_overrides(bad, task))
+
+
+def test_align_preference_is_separate_from_the_grasp_preference():
+    case = select_height_case(REPO / "configs/task.json", case_id="height-d21d92c7e9b84f96")
+    tuned = replace(case, height_ik={"preferred_joint_overrides_rad": {"right_arm_1": -0.6},
+                                     "align_preferred_joint_overrides_rad": {"right_arm_0": -0.5}})
+    block = derive_case_overrides(tuned, frozen_task())["height_coupled_ik"]
+    assert block["preferred_joint_positions_rad"][14] == -0.6
+    assert block["align_preferred_joint_positions_rad"][14] == -0.6
+    assert block["align_preferred_joint_positions_rad"][13] == -0.5
+    assert block["preferred_joint_positions_rad"][13] != -0.5
+    plain = derive_case_overrides(case, frozen_task())["height_coupled_ik"]
+    assert plain["align_preferred_joint_positions_rad"] is None
+
+
 def test_unequal_surfaces_are_rejected_even_without_a_cable_model():
     from rby1_cable_assembly.height_task import HeightCase
     case = HeightCase("bad", "train", (.55, -.24, .68), (.55, .24, .75), (.55, 0, .9), .1)

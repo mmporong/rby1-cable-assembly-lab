@@ -89,8 +89,13 @@ def derive_case_overrides(case: HeightCase, frozen_task: dict[str, Any]) -> dict
     if len(preferred) != 20:
         raise ValueError("source preferred torso/arm posture must have 20 joints")
     tuning = case.height_ik or {}
+    align_preferred = list(preferred)
     for name, value in tuning.get("preferred_joint_overrides_rad", {}).items():
         preferred[CONTROLLED_JOINT_ORDER.index(name)] = float(value)
+        align_preferred[CONTROLLED_JOINT_ORDER.index(name)] = float(value)
+    align_overrides = tuning.get("align_preferred_joint_overrides_rad", {})
+    for name, value in align_overrides.items():
+        align_preferred[CONTROLLED_JOINT_ORDER.index(name)] = float(value)
     return {
         "case": asdict(case),
         "nominal_plug_initial_position_m": list(frozen_task["plug"]["initial_position_m"]),
@@ -116,7 +121,9 @@ def derive_case_overrides(case: HeightCase, frozen_task: dict[str, Any]) -> dict
             "joint_limit_margin_rad": 1.0e-4,
             "workspace_torso_1_upper_rad": 0.94,
             "preferred_joint_positions_rad": preferred,
+            "align_preferred_joint_positions_rad": align_preferred if align_overrides else None,
         },
+        "grasp_frames": deepcopy(tuning.get("grasp_frames", {})),
         "dimension_source": "verified generated collider geometry local bounds",
         "connector_geometry_provenance": {"path": str(geometry_path), "sha256": file_sha256(geometry_path)},
         "assembly_height_semantics": "adapter root goal above the common tabletop",
@@ -139,7 +146,9 @@ def validate_allowlisted_diff(before: dict[str, Any], after: dict[str, Any]) -> 
     old, new = _leaves(before), _leaves(after)
     exact = {"plug.initial_position_m", "socket.initial_position_m",
              "controller.assembly_socket_goal_m", "controller.pregrasp_above_height_m",
-             "table.top_height_m", *(f"controller.{key}" for key in LEGACY_PREGRASP_KEYS)}
+             "table.top_height_m", *(f"controller.{key}" for key in LEGACY_PREGRASP_KEYS),
+             *(f"frames.{frame}.{field}" for frame in ("left_grasp", "right_grasp")
+               for field in ("position_m", "quaternion_wxyz"))}
     prefixes = ("controller.height_coupled_ik.", "height_runtime_overlay.")
     absent = object()
     for path in old.keys() | new.keys():
@@ -161,6 +170,10 @@ def apply_case_overrides(cfg: Any, validated_task: dict[str, Any], overrides: di
             raise ValueError("unsupported legacy controller removal")
         updated["controller"].pop(key, None)
     updated["controller"]["height_coupled_ik"] = deepcopy(overrides["height_coupled_ik"])
+    for name, frame in overrides["grasp_frames"].items():
+        if name not in {"left_grasp", "right_grasp"} or set(frame) != {"position_m", "quaternion_wxyz"}:
+            raise ValueError("height grasp frames may only replace a full hand grasp frame")
+        updated["frames"][name] = deepcopy(frame)
     updated["height_runtime_overlay"] = deepcopy(overrides)
     validate_allowlisted_diff(before, updated)
     validated_task.clear()
@@ -169,4 +182,10 @@ def apply_case_overrides(cfg: Any, validated_task: dict[str, Any], overrides: di
     cfg.socket.init_state.pos = tuple(overrides["socket_initial_position_m"])
     cfg.assembly_socket_goal_m = tuple(overrides["assembly_socket_goal_m"])
     cfg.pregrasp_above_height_m = float(overrides["pregrasp_clearance_m"])
+    # The frozen loader cached these heights before the overlay; parts start upright.
+    frames = overrides["grasp_frames"]
+    if "left_grasp" in frames:
+        cfg.left_grasp_center_above_object_m = float(frames["left_grasp"]["position_m"][2])
+    if "right_grasp" in frames:
+        cfg.right_grasp_center_above_object_m = float(frames["right_grasp"]["position_m"][2])
     return validated_task
