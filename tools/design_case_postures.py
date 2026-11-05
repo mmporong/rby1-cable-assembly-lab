@@ -26,6 +26,9 @@ from rby1_cable_assembly.height_task import CONTROLLED_JOINT_ORDER, select_heigh
 
 TOOL_TO_GRASP_M = 0.2306
 JOINT_MARGIN_RAD = 0.08
+# The tracked posture settles about 0.08 rad past the design toward these limits,
+# and a joint resting on its limit cuts the INSERT rate to a third.
+ALIGN_JOINT_MARGIN_RAD = {"right_arm_1": 0.20, "left_arm_1": 0.20, "right_arm_5": 0.16, "left_arm_5": 0.16}
 TORSO_1_LIMIT_RAD = 0.93
 ROOT_ABOVE_TABLE_M = 0.00985 + 0.0001
 SEATED_PLUG_Y_M = -0.031
@@ -86,6 +89,19 @@ def solve(model, lower, upper, targets, seeds, reference):
     return best
 
 
+def align_bounds(lower: np.ndarray, upper: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Tighten the joints that limit INSERT, on the side the arm approaches them from."""
+
+    lower, upper = lower.copy(), upper.copy()
+    for name, margin in ALIGN_JOINT_MARGIN_RAD.items():
+        index = K.CONTROLLED.index(name)
+        if name == "left_arm_1":
+            lower[index] += margin - JOINT_MARGIN_RAD
+        else:
+            upper[index] -= margin - JOINT_MARGIN_RAD
+    return lower, upper
+
+
 def named(q: np.ndarray) -> dict[str, float]:
     return dict(zip(CONTROLLED_JOINT_ORDER, (float(value) for value in q.round(3))))
 
@@ -97,9 +113,12 @@ def design_case(model, lower, upper, table_z: float, assembly_z: float) -> dict:
     grasp = solve(model, lower, upper, hand_targets(np.array([.55, .24, root_z]), np.array([.55, -.24, root_z])),
                   seeds, SEED)
     socket = np.array([.55, 0, assembly_z])
-    align = solve(model, lower, upper, hand_targets(socket, np.array([.55, ALIGNED_PLUG_Y_M, assembly_z])),
+    align_lower, align_upper = align_bounds(lower, upper)
+    align = solve(model, align_lower, align_upper,
+                  hand_targets(socket, np.array([.55, ALIGNED_PLUG_Y_M, assembly_z])),
                   [grasp[0], *seeds], grasp[0])
-    seated = solve(model, lower, upper, hand_targets(socket, np.array([.55, SEATED_PLUG_Y_M, assembly_z])),
+    seated = solve(model, align_lower, align_upper,
+                   hand_targets(socket, np.array([.55, SEATED_PLUG_Y_M, assembly_z])),
                    [align[0]], align[0])
     return {
         "preferred_joint_overrides_rad": named(grasp[0]),

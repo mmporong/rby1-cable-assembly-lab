@@ -26,26 +26,26 @@
    "right_arm_6": 0.022
   },
   "align_preferred_joint_overrides_rad": {
-   "torso_0": -0.031,
-   "torso_1": 0.394,
-   "torso_2": -0.348,
-   "torso_3": -0.126,
-   "torso_4": -0.135,
-   "torso_5": -0.111,
-   "left_arm_0": -0.717,
-   "left_arm_1": 0.132,
-   "left_arm_2": -0.314,
-   "left_arm_3": -1.389,
-   "left_arm_4": 0.671,
-   "left_arm_5": 1.84,
-   "left_arm_6": 0.788,
-   "right_arm_0": -0.805,
-   "right_arm_1": -0.135,
-   "right_arm_2": 0.357,
-   "right_arm_3": -1.201,
-   "right_arm_4": -0.643,
-   "right_arm_5": 1.84,
-   "right_arm_6": -0.507
+   "torso_0": -0.045,
+   "torso_1": 0.396,
+   "torso_2": -0.362,
+   "torso_3": -0.101,
+   "torso_4": -0.133,
+   "torso_5": -0.098,
+   "left_arm_0": -0.799,
+   "left_arm_1": 0.183,
+   "left_arm_2": -0.445,
+   "left_arm_3": -1.333,
+   "left_arm_4": 0.784,
+   "left_arm_5": 1.76,
+   "left_arm_6": 0.865,
+   "right_arm_0": -0.828,
+   "right_arm_1": -0.276,
+   "right_arm_2": 0.499,
+   "right_arm_3": -1.239,
+   "right_arm_4": -0.841,
+   "right_arm_5": 1.76,
+   "right_arm_6": -0.587
   },
   "ik_error": {
    "grasp": {
@@ -53,12 +53,12 @@
     "orientation_rad": 2.5e-05
    },
    "align": {
-    "position_m": 0.000139,
-    "orientation_rad": 0.000366
+    "position_m": 0.000108,
+    "orientation_rad": 0.000227
    },
    "seated": {
     "position_m": 1e-06,
-    "orientation_rad": 3e-06
+    "orientation_rad": 4e-06
    }
   }
  },
@@ -89,26 +89,26 @@
    "right_arm_6": -0.013
   },
   "align_preferred_joint_overrides_rad": {
-   "torso_0": -0.008,
-   "torso_1": 0.503,
-   "torso_2": -0.391,
-   "torso_3": -0.026,
-   "torso_4": -0.149,
-   "torso_5": -0.071,
-   "left_arm_0": -0.328,
-   "left_arm_1": 0.063,
-   "left_arm_2": -0.378,
-   "left_arm_3": -1.809,
-   "left_arm_4": 0.393,
-   "left_arm_5": 1.825,
-   "left_arm_6": 0.67,
-   "right_arm_0": -0.374,
-   "right_arm_1": -0.063,
-   "right_arm_2": 0.406,
-   "right_arm_3": -1.71,
-   "right_arm_4": -0.329,
-   "right_arm_5": 1.84,
-   "right_arm_6": -0.558
+   "torso_0": -0.017,
+   "torso_1": 0.485,
+   "torso_2": -0.398,
+   "torso_3": 0.032,
+   "torso_4": -0.146,
+   "torso_5": -0.095,
+   "left_arm_0": -0.412,
+   "left_arm_1": 0.183,
+   "left_arm_2": -0.465,
+   "left_arm_3": -1.8,
+   "left_arm_4": 0.505,
+   "left_arm_5": 1.76,
+   "left_arm_6": 0.806,
+   "right_arm_0": -0.475,
+   "right_arm_1": -0.183,
+   "right_arm_2": 0.505,
+   "right_arm_3": -1.678,
+   "right_arm_4": -0.484,
+   "right_arm_5": 1.76,
+   "right_arm_6": -0.664
   },
   "ik_error": {
    "grasp": {
@@ -116,8 +116,8 @@
     "orientation_rad": 8e-06
    },
    "align": {
-    "position_m": 2.9e-05,
-    "orientation_rad": 0.000139
+    "position_m": 8e-05,
+    "orientation_rad": 0.00036
    },
    "seated": {
     "position_m": 2e-06,
@@ -152,26 +152,26 @@
    "right_arm_6": -0.013
   },
   "align_preferred_joint_overrides_rad": {
-   "torso_0": -0.029,
-   "torso_1": 0.407,
-   "torso_2": -0.318,
-   "torso_3": -0.092,
-   "torso_4": -0.129,
-   "torso_5": -0.112,
-   "left_arm_0": -0.517,
-   "left_arm_1": 0.063,
-   "left_arm_2": -0.29,
-   "left_arm_3": -1.58,
-   "left_arm_4": 0.486,
-   "left_arm_5": 1.84,
-   "left_arm_6": 0.707,
-   "right_arm_0": -0.608,
-   "right_arm_1": -0.063,
-   "right_arm_2": 0.328,
-   "right_arm_3": -1.409,
-   "right_arm_4": -0.448,
-   "right_arm_5": 1.84,
-   "right_arm_6": -0.483
+   "torso_0": -0.031,
+   "torso_1": 0.39,
+   "torso_2": -0.308,
+   "torso_3": -0.067,
+   "torso_4": -0.135,
+   "torso_5": -0.109,
+   "left_arm_0": -0.589,
+   "left_arm_1": 0.183,
+   "left_arm_2": -0.42,
+   "left_arm_3": -1.561,
+   "left_arm_4": 0.637,
+   "left_arm_5": 1.76,
+   "left_arm_6": 0.824,
+   "right_arm_0": -0.666,
+   "right_arm_1": -0.183,
+   "right_arm_2": 0.461,
+   "right_arm_3": -1.404,
+   "right_arm_4": -0.624,
+   "right_arm_5": 1.76,
+   "right_arm_6": -0.593
   },
   "ik_error": {
    "grasp": {
@@ -179,12 +179,12 @@
     "orientation_rad": 8e-06
    },
    "align": {
-    "position_m": 3.2e-05,
-    "orientation_rad": 0.000231
+    "position_m": 3.7e-05,
+    "orientation_rad": 0.000256
    },
    "seated": {
     "position_m": 2e-06,
-    "orientation_rad": 8e-06
+    "orientation_rad": 7e-06
    }
   }
  },
@@ -215,26 +215,26 @@
    "right_arm_6": 0.022
   },
   "align_preferred_joint_overrides_rad": {
-   "torso_0": -0.011,
-   "torso_1": 0.539,
-   "torso_2": -0.464,
-   "torso_3": -0.027,
-   "torso_4": -0.134,
-   "torso_5": -0.067,
-   "left_arm_0": -0.346,
-   "left_arm_1": 0.063,
-   "left_arm_2": -0.365,
-   "left_arm_3": -1.747,
-   "left_arm_4": 0.427,
-   "left_arm_5": 1.806,
-   "left_arm_6": 0.667,
-   "right_arm_0": -0.402,
-   "right_arm_1": -0.063,
-   "right_arm_2": 0.4,
-   "right_arm_3": -1.646,
-   "right_arm_4": -0.346,
-   "right_arm_5": 1.84,
-   "right_arm_6": -0.553
+   "torso_0": -0.009,
+   "torso_1": 0.523,
+   "torso_2": -0.452,
+   "torso_3": 0.004,
+   "torso_4": -0.16,
+   "torso_5": -0.076,
+   "left_arm_0": -0.418,
+   "left_arm_1": 0.183,
+   "left_arm_2": -0.473,
+   "left_arm_3": -1.761,
+   "left_arm_4": 0.535,
+   "left_arm_5": 1.76,
+   "left_arm_6": 0.801,
+   "right_arm_0": -0.466,
+   "right_arm_1": -0.183,
+   "right_arm_2": 0.508,
+   "right_arm_3": -1.653,
+   "right_arm_4": -0.506,
+   "right_arm_5": 1.76,
+   "right_arm_6": -0.675
   },
   "ik_error": {
    "grasp": {
@@ -242,8 +242,8 @@
     "orientation_rad": 2.5e-05
    },
    "align": {
-    "position_m": 3.1e-05,
-    "orientation_rad": 0.000154
+    "position_m": 3.8e-05,
+    "orientation_rad": 0.000172
    },
    "seated": {
     "position_m": 2e-06,
@@ -278,26 +278,26 @@
    "right_arm_6": -0.052
   },
   "align_preferred_joint_overrides_rad": {
-   "torso_0": -0.046,
-   "torso_1": 0.331,
-   "torso_2": -0.243,
-   "torso_3": -0.141,
-   "torso_4": -0.118,
-   "torso_5": -0.126,
-   "left_arm_0": -0.714,
-   "left_arm_1": 0.101,
-   "left_arm_2": -0.287,
-   "left_arm_3": -1.394,
-   "left_arm_4": 0.614,
-   "left_arm_5": 1.84,
-   "left_arm_6": 0.775,
-   "right_arm_0": -0.8,
-   "right_arm_1": -0.128,
-   "right_arm_2": 0.327,
-   "right_arm_3": -1.21,
-   "right_arm_4": -0.605,
-   "right_arm_5": 1.84,
-   "right_arm_6": -0.47
+   "torso_0": -0.047,
+   "torso_1": 0.311,
+   "torso_2": -0.228,
+   "torso_3": -0.134,
+   "torso_4": -0.12,
+   "torso_5": -0.131,
+   "left_arm_0": -0.765,
+   "left_arm_1": 0.183,
+   "left_arm_2": -0.388,
+   "left_arm_3": -1.343,
+   "left_arm_4": 0.737,
+   "left_arm_5": 1.76,
+   "left_arm_6": 0.831,
+   "right_arm_0": -0.86,
+   "right_arm_1": -0.183,
+   "right_arm_2": 0.427,
+   "right_arm_3": -1.135,
+   "right_arm_4": -0.724,
+   "right_arm_5": 1.76,
+   "right_arm_6": -0.5
   },
   "ik_error": {
    "grasp": {
@@ -305,12 +305,12 @@
     "orientation_rad": 3.3e-05
    },
    "align": {
-    "position_m": 5.6e-05,
-    "orientation_rad": 0.000231
+    "position_m": 3.8e-05,
+    "orientation_rad": 0.000351
    },
    "seated": {
-    "position_m": 1e-06,
-    "orientation_rad": 3e-06
+    "position_m": 2e-06,
+    "orientation_rad": 7e-06
    }
   }
  },
@@ -341,26 +341,26 @@
    "right_arm_6": -0.052
   },
   "align_preferred_joint_overrides_rad": {
-   "torso_0": -0.018,
-   "torso_1": 0.386,
-   "torso_2": -0.28,
-   "torso_3": -0.078,
-   "torso_4": -0.139,
-   "torso_5": -0.132,
-   "left_arm_0": -0.503,
-   "left_arm_1": 0.147,
-   "left_arm_2": -0.332,
-   "left_arm_3": -1.675,
-   "left_arm_4": 0.556,
-   "left_arm_5": 1.84,
-   "left_arm_6": 0.776,
-   "right_arm_0": -0.625,
-   "right_arm_1": -0.063,
-   "right_arm_2": 0.371,
-   "right_arm_3": -1.442,
-   "right_arm_4": -0.463,
-   "right_arm_5": 1.84,
-   "right_arm_6": -0.524
+   "torso_0": -0.034,
+   "torso_1": 0.364,
+   "torso_2": -0.261,
+   "torso_3": -0.074,
+   "torso_4": -0.133,
+   "torso_5": -0.114,
+   "left_arm_0": -0.588,
+   "left_arm_1": 0.183,
+   "left_arm_2": -0.423,
+   "left_arm_3": -1.574,
+   "left_arm_4": 0.627,
+   "left_arm_5": 1.76,
+   "left_arm_6": 0.83,
+   "right_arm_0": -0.661,
+   "right_arm_1": -0.183,
+   "right_arm_2": 0.454,
+   "right_arm_3": -1.418,
+   "right_arm_4": -0.615,
+   "right_arm_5": 1.76,
+   "right_arm_6": -0.586
   },
   "ik_error": {
    "grasp": {
@@ -368,12 +368,12 @@
     "orientation_rad": 3.3e-05
    },
    "align": {
-    "position_m": 5.2e-05,
-    "orientation_rad": 0.0002
+    "position_m": 3.3e-05,
+    "orientation_rad": 0.000245
    },
    "seated": {
-    "position_m": 1e-06,
-    "orientation_rad": 6e-06
+    "position_m": 2e-06,
+    "orientation_rad": 7e-06
    }
   }
  },
@@ -404,26 +404,26 @@
    "right_arm_6": -0.013
   },
   "align_preferred_joint_overrides_rad": {
-   "torso_0": -0.034,
-   "torso_1": 0.358,
-   "torso_2": -0.29,
-   "torso_3": -0.125,
-   "torso_4": -0.123,
-   "torso_5": -0.13,
-   "left_arm_0": -0.701,
-   "left_arm_1": 0.145,
-   "left_arm_2": -0.305,
-   "left_arm_3": -1.428,
-   "left_arm_4": 0.666,
-   "left_arm_5": 1.84,
-   "left_arm_6": 0.796,
-   "right_arm_0": -0.82,
-   "right_arm_1": -0.114,
-   "right_arm_2": 0.346,
-   "right_arm_3": -1.194,
-   "right_arm_4": -0.61,
-   "right_arm_5": 1.84,
-   "right_arm_6": -0.49
+   "torso_0": -0.043,
+   "torso_1": 0.336,
+   "torso_2": -0.271,
+   "torso_3": -0.126,
+   "torso_4": -0.127,
+   "torso_5": -0.121,
+   "left_arm_0": -0.772,
+   "left_arm_1": 0.183,
+   "left_arm_2": -0.396,
+   "left_arm_3": -1.33,
+   "left_arm_4": 0.748,
+   "left_arm_5": 1.76,
+   "left_arm_6": 0.828,
+   "right_arm_0": -0.855,
+   "right_arm_1": -0.191,
+   "right_arm_2": 0.435,
+   "right_arm_3": -1.14,
+   "right_arm_4": -0.74,
+   "right_arm_5": 1.76,
+   "right_arm_6": -0.512
   },
   "ik_error": {
    "grasp": {
@@ -431,12 +431,12 @@
     "orientation_rad": 8e-06
    },
    "align": {
-    "position_m": 7.5e-05,
-    "orientation_rad": 0.000227
+    "position_m": 7.4e-05,
+    "orientation_rad": 0.000324
    },
    "seated": {
-    "position_m": 1e-06,
-    "orientation_rad": 3e-06
+    "position_m": 2e-06,
+    "orientation_rad": 6e-06
    }
   }
  },
@@ -467,26 +467,26 @@
    "right_arm_6": -0.052
   },
   "align_preferred_joint_overrides_rad": {
-   "torso_0": -0.004,
-   "torso_1": 0.483,
-   "torso_2": -0.352,
-   "torso_3": -0.023,
-   "torso_4": -0.16,
-   "torso_5": -0.07,
-   "left_arm_0": -0.323,
-   "left_arm_1": 0.063,
-   "left_arm_2": -0.384,
-   "left_arm_3": -1.839,
-   "left_arm_4": 0.376,
-   "left_arm_5": 1.836,
-   "left_arm_6": 0.668,
-   "right_arm_0": -0.361,
-   "right_arm_1": -0.063,
-   "right_arm_2": 0.408,
-   "right_arm_3": -1.744,
-   "right_arm_4": -0.319,
-   "right_arm_5": 1.84,
-   "right_arm_6": -0.563
+   "torso_0": -0.013,
+   "torso_1": 0.449,
+   "torso_2": -0.32,
+   "torso_3": 0.0,
+   "torso_4": -0.157,
+   "torso_5": -0.082,
+   "left_arm_0": -0.409,
+   "left_arm_1": 0.183,
+   "left_arm_2": -0.482,
+   "left_arm_3": -1.812,
+   "left_arm_4": 0.496,
+   "left_arm_5": 1.76,
+   "left_arm_6": 0.805,
+   "right_arm_0": -0.442,
+   "right_arm_1": -0.183,
+   "right_arm_2": 0.499,
+   "right_arm_3": -1.715,
+   "right_arm_4": -0.465,
+   "right_arm_5": 1.76,
+   "right_arm_6": -0.669
   },
   "ik_error": {
    "grasp": {
@@ -494,8 +494,8 @@
     "orientation_rad": 3.3e-05
    },
    "align": {
-    "position_m": 2.6e-05,
-    "orientation_rad": 0.00012
+    "position_m": 3.2e-05,
+    "orientation_rad": 0.000146
    },
    "seated": {
     "position_m": 2e-06,
@@ -531,25 +531,25 @@
   },
   "align_preferred_joint_overrides_rad": {
    "torso_0": -0.026,
-   "torso_1": 0.449,
-   "torso_2": -0.393,
-   "torso_3": -0.084,
-   "torso_4": -0.132,
-   "torso_5": -0.105,
-   "left_arm_0": -0.525,
-   "left_arm_1": 0.063,
-   "left_arm_2": -0.284,
-   "left_arm_3": -1.55,
-   "left_arm_4": 0.502,
-   "left_arm_5": 1.84,
-   "left_arm_6": 0.7,
-   "right_arm_0": -0.619,
-   "right_arm_1": -0.063,
-   "right_arm_2": 0.331,
-   "right_arm_3": -1.377,
-   "right_arm_4": -0.462,
-   "right_arm_5": 1.84,
-   "right_arm_6": -0.489
+   "torso_1": 0.432,
+   "torso_2": -0.382,
+   "torso_3": -0.056,
+   "torso_4": -0.138,
+   "torso_5": -0.102,
+   "left_arm_0": -0.595,
+   "left_arm_1": 0.183,
+   "left_arm_2": -0.418,
+   "left_arm_3": -1.537,
+   "left_arm_4": 0.654,
+   "left_arm_5": 1.76,
+   "left_arm_6": 0.816,
+   "right_arm_0": -0.675,
+   "right_arm_1": -0.183,
+   "right_arm_2": 0.467,
+   "right_arm_3": -1.38,
+   "right_arm_4": -0.64,
+   "right_arm_5": 1.76,
+   "right_arm_6": -0.599
   },
   "ik_error": {
    "grasp": {
@@ -557,12 +557,12 @@
     "orientation_rad": 2.5e-05
    },
    "align": {
-    "position_m": 3.4e-05,
-    "orientation_rad": 0.000232
+    "position_m": 4.3e-05,
+    "orientation_rad": 0.000253
    },
    "seated": {
     "position_m": 2e-06,
-    "orientation_rad": 8e-06
+    "orientation_rad": 7e-06
    }
   }
  }
