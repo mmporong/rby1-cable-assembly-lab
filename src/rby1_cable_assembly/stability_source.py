@@ -17,6 +17,7 @@ import numpy as np
 PHYSX_REPORTED = "physx_reported"
 POSE_DIFFERENCE = "pose_difference"
 STABILITY_VELOCITY_SOURCES = (PHYSX_REPORTED, POSE_DIFFERENCE)
+HISTORY_EVERY_WINDOWS = 30
 
 
 def stability_velocity_source(connector: dict[str, Any] | None) -> str:
@@ -79,6 +80,7 @@ class StabilityTrace:
     windows_at_depth: int = 0
     last: dict[str, float] = field(default_factory=dict)
     peak_at_depth: dict[str, float | None] = field(default_factory=dict)
+    history: list[dict[str, float]] = field(default_factory=list)
 
     def record(self, measured: dict[str, Any], reported: dict[str, Any], min_depth_m: float) -> None:
         depth = _numpy(measured["depth_m"])
@@ -91,6 +93,9 @@ class StabilityTrace:
                 key = f"{prefix}_{suffix}"
                 self.last[key] = float(speeds[..., -1].max())
                 self.peak_at_depth[key] = _peak(self.peak_at_depth.get(key), speeds[at_depth])
+        if self.windows_evaluated % HISTORY_EVERY_WINDOWS == 1:
+            self.history.append({"window": self.windows_evaluated, "depth_m": float(depth[..., -1].max()),
+                                 **self.last})
 
     def report(self, physics_dt_s: float) -> dict[str, Any]:
         return {
@@ -102,6 +107,7 @@ class StabilityTrace:
             "windows_at_depth": self.windows_at_depth,
             "last_sample": dict(self.last),
             "peak_at_depth": dict(self.peak_at_depth),
+            "history": list(self.history),
         }
 
 

@@ -34,6 +34,7 @@ class PhysicalCableConfig:
     articulated: bool = False
     joint_armature: float = 0.0
     inertia_scale: float = 1.0
+    gravity_enabled: bool = True
     right_edge_run_m: float = 0.0
     table_top_z_m: float = 0.75
     prim_path: str = "/World/Cable"
@@ -382,6 +383,7 @@ def author_physical_cable(
             body_prim.CreateAttribute("physxContactReport:threshold", Sdf.ValueTypeNames.Float).Set(0.0)
             body_prim.AddAppliedSchema("PhysxRigidBodyAPI")
             body_prim.CreateAttribute("physxRigidBody:sleepThreshold", Sdf.ValueTypeNames.Float).Set(0.0)
+            body_prim.CreateAttribute("physxRigidBody:disableGravity", Sdf.ValueTypeNames.Bool).Set(not config.gravity_enabled)
             body_prim.CreateAttribute("physxRigidBody:linearDamping", Sdf.ValueTypeNames.Float).Set(config.linear_damping)
             body_prim.CreateAttribute("physxRigidBody:angularDamping", Sdf.ValueTypeNames.Float).Set(config.angular_damping)
             body_prim.CreateAttribute("physxRigidBody:solverPositionIterationCount", Sdf.ValueTypeNames.UInt).Set(config.solver_position_iterations)

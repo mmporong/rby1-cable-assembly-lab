@@ -130,3 +130,15 @@ def test_real_motion_still_fails_the_limit():
     evaluate = make_pose_difference_evaluator(fake_frozen_evaluator([]), DT, StabilityTrace())
     decision = evaluate(poses, np.zeros((1, 9, 2, 6)), min_depth_m=0.018, max_relative_linear_speed_m_s=0.005)
     assert not decision["stable"].any()
+
+
+def test_history_keeps_both_velocity_views_at_a_fixed_interval():
+    evaluate = make_pose_difference_evaluator(fake_frozen_evaluator([]), DT, trace := StabilityTrace())
+    solver = np.zeros((1, 9, 2, 6))
+    solver[..., 1, 4] = 0.87
+    for _ in range(31):
+        evaluate(stationary(), solver, min_depth_m=0.018, max_relative_linear_speed_m_s=0.005)
+    history = trace.report(DT)["history"]
+    assert [entry["window"] for entry in history] == [1, 31]
+    assert history[0]["physx_reported_relative_angular_speed_rad_s"] == pytest.approx(0.87)
+    assert history[0]["pose_difference_relative_angular_speed_rad_s"] == 0.0
