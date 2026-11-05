@@ -97,7 +97,8 @@ def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("split counts must cover every height combination exactly once")
     tuning = data.get("height_ik", {})
     unknown_tuning = set(tuning) - {"nullspace_gain", "preferred_joint_overrides_rad",
-                                    "align_preferred_joint_overrides_rad", "grasp_frames"}
+                                    "align_preferred_joint_overrides_rad", "grasp_frames",
+                                    "preferred_error_limit_rad", "pregrasp_distance_m"}
     if unknown_tuning:
         raise ValueError(f"unknown height_ik keys: {sorted(unknown_tuning)}")
     cable = data["cable_model"]

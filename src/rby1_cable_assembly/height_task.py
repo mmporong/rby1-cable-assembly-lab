@@ -122,7 +122,9 @@ def derive_case_overrides(case: HeightCase, frozen_task: dict[str, Any]) -> dict
             "workspace_torso_1_upper_rad": 0.94,
             "preferred_joint_positions_rad": preferred,
             "align_preferred_joint_positions_rad": align_preferred if align_overrides else None,
+            "preferred_error_limit_rad": tuning.get("preferred_error_limit_rad"),
         },
+        "pregrasp_distance_m": tuning.get("pregrasp_distance_m"),
         "grasp_frames": deepcopy(tuning.get("grasp_frames", {})),
         "dimension_source": "verified generated collider geometry local bounds",
         "connector_geometry_provenance": {"path": str(geometry_path), "sha256": file_sha256(geometry_path)},
@@ -182,6 +184,8 @@ def apply_case_overrides(cfg: Any, validated_task: dict[str, Any], overrides: di
     cfg.socket.init_state.pos = tuple(overrides["socket_initial_position_m"])
     cfg.assembly_socket_goal_m = tuple(overrides["assembly_socket_goal_m"])
     cfg.pregrasp_above_height_m = float(overrides["pregrasp_clearance_m"])
+    if overrides["pregrasp_distance_m"] is not None:
+        cfg.pregrasp_distance_m = float(overrides["pregrasp_distance_m"])
     # The frozen loader cached these heights before the overlay; parts start upright.
     frames = overrides["grasp_frames"]
     if "left_grasp" in frames:

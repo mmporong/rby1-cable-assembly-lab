@@ -98,6 +98,18 @@ def test_grasp_frames_replace_the_frozen_frames_and_refresh_cached_heights():
         apply_case_overrides(cfg, task, derive_case_overrides(bad, task))
 
 
+def test_pregrasp_gate_override_reaches_the_environment_config():
+    case = select_height_case(REPO / "configs/task.json", case_id="height-d21d92c7e9b84f96")
+    tuned = replace(case, height_ik={"pregrasp_distance_m": 0.001, "preferred_error_limit_rad": 0.008})
+    task = frozen_task()
+    overrides = derive_case_overrides(tuned, task)
+    assert overrides["height_coupled_ik"]["preferred_error_limit_rad"] == 0.008
+    cfg = SimpleNamespace(rj45_task=task, plug=SimpleNamespace(init_state=SimpleNamespace()),
+                          socket=SimpleNamespace(init_state=SimpleNamespace()), pregrasp_distance_m=0.004)
+    apply_case_overrides(cfg, task, overrides)
+    assert cfg.pregrasp_distance_m == 0.001
+
+
 def test_align_preference_is_separate_from_the_grasp_preference():
     case = select_height_case(REPO / "configs/task.json", case_id="height-d21d92c7e9b84f96")
     tuned = replace(case, height_ik={"preferred_joint_overrides_rad": {"right_arm_1": -0.6},

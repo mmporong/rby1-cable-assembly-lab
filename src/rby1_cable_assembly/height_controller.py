@@ -46,6 +46,7 @@ class CoupledControllerConfig:
     preferred_joint_positions_rad: tuple[float, ...] | None = None
     workspace_torso_1_upper_rad: float | None = None
     align_preferred_joint_positions_rad: tuple[float, ...] | None = None
+    preferred_error_limit_rad: float | None = None
 
     def __post_init__(self) -> None:
         values = (
@@ -70,6 +71,8 @@ class CoupledControllerConfig:
             and len(self.align_preferred_joint_positions_rad) != CONTROLLED_DOF
         ):
             raise ValueError("align preferred posture must contain 20 joint positions")
+        if self.preferred_error_limit_rad is not None and self.preferred_error_limit_rad <= 0:
+            raise ValueError("preferred error limit must be positive")
         if (
             self.workspace_torso_1_upper_rad is not None
             and (
@@ -106,12 +109,29 @@ def controller_config(task_controller: dict[str, Any], fallback: Any) -> Coupled
         joint_limit_margin_rad=float(block.get("joint_limit_margin_rad", 1.0e-4)),
         preferred_joint_positions_rad=preferred,
         align_preferred_joint_positions_rad=align_preferred,
+        preferred_error_limit_rad=(
+            None
+            if block.get("preferred_error_limit_rad") is None
+            else float(block["preferred_error_limit_rad"])
+        ),
         workspace_torso_1_upper_rad=(
             None
             if block.get("workspace_torso_1_upper_rad") is None
             else float(block["workspace_torso_1_upper_rad"])
         ),
     )
+
+
+def limited_preferred_posture(preferred: Any, current: Any, limit: float | None):
+    """Bound the posture pull so it cannot use up the shared joint step.
+
+    The DLS step scales task and nullspace motion together. A far preferred
+    posture would otherwise shrink the task motion to almost nothing.
+    """
+
+    if limit is None:
+        return preferred
+    return current + (preferred - current).clamp(-limit, limit)
 
 
 def controlled_joint_ids(
@@ -1424,13 +1444,15 @@ def make_height_controller_env_type(base_cls: type) -> type:
                     configured, device=self.device, dtype=current.dtype
                 ).expand_as(current)
                 carrying = self._height_controller_config.align_preferred_joint_positions_rad
-                if carrying is None:
-                    return preferred
-                # Grasp and assembly postures differ a lot; one target would fight the other.
-                return torch.where(
-                    (self._phase >= int(AssemblyPhase.CHECK_LIFT)).unsqueeze(-1),
-                    torch.tensor(carrying, device=self.device, dtype=current.dtype).expand_as(current),
-                    preferred,
+                if carrying is not None:
+                    # Grasp and assembly postures differ a lot; one target would fight the other.
+                    preferred = torch.where(
+                        (self._phase >= int(AssemblyPhase.ALIGN)).unsqueeze(-1),
+                        torch.tensor(carrying, device=self.device, dtype=current.dtype).expand_as(current),
+                        preferred,
+                    )
+                return limited_preferred_posture(
+                    preferred, current, self._height_controller_config.preferred_error_limit_rad
                 )
             if self._height_preferred_posture is None:
                 self._height_preferred_posture = current.detach().clone()

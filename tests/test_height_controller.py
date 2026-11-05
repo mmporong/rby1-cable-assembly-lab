@@ -87,6 +87,20 @@ def _insert_bound_problem(batch: int = 1):
     return current, command, reference, limits, stiffness, gravity, effort, enabled
 
 
+def test_preferred_posture_pull_is_bounded_per_joint():
+    from rby1_cable_assembly.height_controller import limited_preferred_posture
+
+    class Tensorish(np.ndarray):
+        def clamp(self, low, high):
+            return np.clip(self, low, high)
+
+    current = np.array([0.0, 1.0, -1.0]).view(Tensorish)
+    preferred = np.array([0.5, 1.001, -2.0]).view(Tensorish)
+    limited = limited_preferred_posture(preferred, current, 0.01)
+    assert np.allclose(limited, [0.01, 1.001, -1.01])
+    assert limited_preferred_posture(preferred, current, None) is preferred
+
+
 def test_controlled_joint_ids_has_exact_coupled_order():
     assert controlled_joint_ids(range(6), range(6, 13), range(13, 20)) == tuple(range(20))
 
