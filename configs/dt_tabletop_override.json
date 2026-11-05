@@ -131,6 +131,7 @@
     "static_friction": 2.0,
     "dynamic_friction": 1.8,
     "linear_damping": 0.3,
-    "angular_damping": 3.0
+    "angular_damping": 3.0,
+    "solver_position_iterations": 128
   }
 }
