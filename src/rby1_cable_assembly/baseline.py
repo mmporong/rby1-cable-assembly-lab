@@ -962,6 +962,11 @@ def make_physical_cable_baseline_env_type(base_cls: type, task: dict[str, Any]) 
             )
             if self._cable_floor_contact_view.sensor_count != len(self._physical_cable.link_paths):
                 raise RuntimeError("cable ground contact sensors do not match authored links")
+            fixture_filters = getattr(self, "_extra_forbidden_static_filters", tuple)()
+            self._cable_table_contact_view = None if not fixture_filters else view.create_rigid_contact_view(
+                self._physical_cable.config.prim_path + "/Links/link_*",
+                filter_patterns=list(fixture_filters),
+            )
             self._cable_reset_transforms = torch.as_tensor(
                 link_reset_transforms_xyzw(self._physical_cable.boundaries), device=self.device
             )
@@ -1012,8 +1017,15 @@ def make_physical_cable_baseline_env_type(base_cls: type, task: dict[str, Any]) 
             return terminated, truncated
 
         def physical_cable_measurement(self) -> dict[str, Any]:
-            return {**self._physical_cable.measure(),
-                    **floor_contact_measurement(self._cable_floor_contact_view, float(self.cfg.sim.dt))}
+            dt = float(self.cfg.sim.dt)
+            floor = floor_contact_measurement(self._cable_floor_contact_view, dt)
+            table = (None if self._cable_table_contact_view is None
+                     else floor_contact_measurement(self._cable_table_contact_view, dt))
+            return {**self._physical_cable.measure(), **floor,
+                    **({} if table is None else {
+                        "table_contact_link_count": table["floor_contact_link_count"],
+                        "table_contact_total_normal_force_n": table["floor_contact_total_normal_force_n"],
+                    })}
 
         def physical_cable_report(self) -> dict[str, Any]:
             return {**self._physical_cable.describe(), "condition": CONDITION,

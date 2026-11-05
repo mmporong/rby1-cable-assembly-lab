@@ -393,6 +393,7 @@ class PhysicalCableHandle:
                 "max_joint_anchor_gap_m": float(max(gaps)), "max_linear_speed_m_s": float(np.linalg.norm(velocities[:, :3], axis=1).max()),
                 "max_angular_speed_rad_s": float(np.linalg.norm(velocities[:, 3:], axis=1).max()),
                 "plug_plus_cable_mass_kg": float(masses.sum()), "cable_mass_kg": float(masses[1:].sum()),
+                "link_centers_m": np.round(centers, 4).tolist(),
                 "lowest_point_z_m": float(lowest_z.min()),
                 "floor_z_m": float(floor_z_m),
                 "minimum_floor_gap_m": float(floor_gaps.min()),
