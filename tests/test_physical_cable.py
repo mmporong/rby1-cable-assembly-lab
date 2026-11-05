@@ -533,3 +533,38 @@ def test_inertia_scale_authors_a_scaled_diagonal_only_when_requested():
     inertia = link_inertia(100.0)
     assert inertia[0] == pytest.approx(inertia[2])
     assert inertia[0] > inertia[1] > 0.0
+
+
+def _cable_with_plug_joint(kind):
+    from pxr import Usd, UsdGeom, UsdPhysics
+
+    stage = Usd.Stage.CreateInMemory()
+    plug = UsdGeom.Xform.Define(stage, "/World/Plug").GetPrim()
+    UsdPhysics.RigidBodyAPI.Apply(plug)
+    config = MODULE.PhysicalCableConfig(table_top_z_m=-10.0, plug_joint=kind)
+    boundaries = MODULE.straight_boundaries((0.5, 0.0, 0.79), (1.0, 0.0, 0.0), config)
+    handle = MODULE.author_physical_cable(stage, config.plug_prim_path, boundaries[0], (1.0, 0.0, 0.0),
+                                          config, (0.5, 0.0, 0.79), boundaries)
+    return stage, handle
+
+
+def test_compliant_plug_joint_uses_linear_drives_and_leaves_rotation_free():
+    from pxr import UsdPhysics
+
+    stage, handle = _cable_with_plug_joint("compliant")
+    joint = stage.GetPrimAtPath(handle.joint_paths[0])
+    assert not joint.IsA(UsdPhysics.SphericalJoint)
+    for axis in ("transX", "transY", "transZ"):
+        assert UsdPhysics.DriveAPI(joint, axis).GetStiffnessAttr().Get() == pytest.approx(1000.0)
+    assert stage.GetPrimAtPath(handle.joint_paths[1]).IsA(UsdPhysics.SphericalJoint)
+
+
+def test_detached_plug_joint_is_not_authored():
+    stage, handle = _cable_with_plug_joint("none")
+    assert not stage.GetPrimAtPath(handle.joint_paths[0]).IsValid()
+    assert stage.GetPrimAtPath(handle.joint_paths[1]).IsValid()
+
+
+def test_unknown_plug_joint_is_rejected():
+    with pytest.raises(ValueError, match="plug joint must be"):
+        MODULE.PhysicalCableConfig(plug_joint="glued")

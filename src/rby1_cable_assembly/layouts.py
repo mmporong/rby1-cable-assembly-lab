@@ -105,6 +105,7 @@ def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
     optional_cable_keys = {"static_friction", "dynamic_friction", "linear_damping",
                            "angular_damping", "table_length_m", "table_route", "articulated",
                            "joint_armature", "right_edge_run_m", "inertia_scale", "gravity_enabled",
+                           "plug_joint", "plug_joint_stiffness", "plug_joint_damping",
                            "solver_position_iterations",
                            "solver_velocity_iterations"}
     _keys({key: value for key, value in cable.items() if key not in optional_cable_keys},

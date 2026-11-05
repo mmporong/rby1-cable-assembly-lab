@@ -35,6 +35,9 @@ class PhysicalCableConfig:
     joint_armature: float = 0.0
     inertia_scale: float = 1.0
     gravity_enabled: bool = True
+    plug_joint: str = "spherical"
+    plug_joint_stiffness: float = 1000.0
+    plug_joint_damping: float = 1.0
     right_edge_run_m: float = 0.0
     table_top_z_m: float = 0.75
     prim_path: str = "/World/Cable"
@@ -55,6 +58,8 @@ class PhysicalCableConfig:
             raise ValueError("cable table length must lie inside the total cable length")
         if self.segment_length_m <= 2 * self.radius_m:
             raise ValueError("capsule segment is too short for its radius")
+        if self.plug_joint not in {"spherical", "compliant", "none"}:
+            raise ValueError("plug joint must be spherical, compliant or none")
         if self.table_route not in {"hairpin", "far_edge", "right_edge"}:
             raise ValueError("cable table route must be hairpin, far_edge or right_edge")
         if not self.prim_path.startswith("/") or not self.plug_prim_path.startswith("/"):
@@ -399,7 +404,18 @@ def author_physical_cable(
             UsdShade.MaterialBindingAPI.Apply(capsule.GetPrim()).Bind(material, materialPurpose="physics")
         half = config.segment_length_m * 0.5
         for i, joint_path in enumerate(joint_paths):
-            joint = UsdPhysics.SphericalJoint.Define(stage, joint_path)
+            if i == 0 and config.plug_joint == "none":
+                continue
+            if i == 0 and config.plug_joint == "compliant":
+                joint = UsdPhysics.Joint.Define(stage, joint_path)
+                for axis in ("transX", "transY", "transZ"):
+                    drive = UsdPhysics.DriveAPI.Apply(joint.GetPrim(), axis)
+                    drive.CreateTypeAttr("force")
+                    drive.CreateStiffnessAttr(config.plug_joint_stiffness)
+                    drive.CreateDampingAttr(config.plug_joint_damping)
+                    drive.CreateTargetPositionAttr(0.0)
+            else:
+                joint = UsdPhysics.SphericalJoint.Define(stage, joint_path)
             if i == 0:
                 body0 = plug_path
                 local0 = tuple(float(value) for value in plug_local_anchor)
