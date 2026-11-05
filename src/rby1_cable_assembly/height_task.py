@@ -225,6 +225,11 @@ def apply_case_overrides(cfg: Any, validated_task: dict[str, Any], overrides: di
             if not hasattr(cfg.sim.physx, "max_velocity_iteration_count"):
                 raise ValueError("this Isaac Lab has no scene velocity iteration limit")
             cfg.sim.physx.max_velocity_iteration_count = int(scene_velocity_limit)
+        solver_type = connector.get("scene_solver_type")
+        if solver_type is not None:
+            if int(solver_type) not in {0, 1} or not hasattr(cfg.sim.physx, "solver_type"):
+                raise ValueError("scene solver type must be 0 (PGS) or 1 (TGS)")
+            cfg.sim.physx.solver_type = int(solver_type)
         for key, value in connector["evaluation"].items():
             setattr(cfg, key, float(value))
         for key, value in connector["controller"].items():

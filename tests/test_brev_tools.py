@@ -72,6 +72,13 @@ def test_stored_dt_override_applies_to_a_packet(tmp_path):
     assert len(task["height_ik"]["preferred_joint_overrides_rad"]) == 20
 
 
+def test_device_is_written_only_when_requested(tmp_path):
+    run_dir, _ = build_packet(tmp_path, "--device", "cpu")
+    assert json.loads((run_dir / "packet/launch.json").read_text(encoding="utf-8"))["device"] == "cpu"
+    other, _ = build_packet(tmp_path / "default")
+    assert "device" not in json.loads((other / "packet/launch.json").read_text(encoding="utf-8"))
+
+
 def test_case_postures_select_the_requested_case(tmp_path):
     case_id = "height-d21d92c7e9b84f96"
     designed = json.loads((packet.REPO / "configs/dt_case_postures.json").read_text(encoding="utf-8"))[case_id]

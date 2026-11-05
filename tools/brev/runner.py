@@ -55,7 +55,7 @@ def height_command(spec):
                "--max-control-steps", str(spec["max_control_steps"]),
                "--sample-every", str(spec["sample_every"]),
                "--cable-mode", spec["cable_mode"],
-               "--deadline-utc", spec["deadline_utc"], "--device", "cuda:0"]
+               "--deadline-utc", spec["deadline_utc"], "--device", spec.get("device", "cuda:0")]
     if spec["record_video"]:
         command += ["--record-video", "--render-every", str(spec["render_every"]),
                     "--video-resolution", spec["video_resolution"],

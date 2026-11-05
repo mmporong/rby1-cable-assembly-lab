@@ -129,6 +129,7 @@ def build(args: argparse.Namespace) -> dict[str, object]:
         "mode": args.mode,
         "case_id": args.case_id,
         "split": args.split,
+        **({"device": args.device} if args.device else {}),
         "deadline_utc": normalized_deadline(args.deadline_utc),
         "max_runtime_s": args.max_runtime_s,
         "runtime_root": args.runtime_root,
@@ -181,6 +182,7 @@ def parser() -> argparse.ArgumentParser:
     root.add_argument("--cable-mode", choices=("physical", "none"), default="physical")
     root.add_argument("--task-override", help="JSON or @file merged into this packet's configs/task.json")
     root.add_argument("--case-postures", help="repository-relative JSON of postures keyed by case id")
+    root.add_argument("--device", help="simulation device; the runner's default when omitted")
     root.add_argument("--allow-busy-gpu", action="store_true", help="run alongside another job")
     root.add_argument("--allow-dirty", action="store_true")
     root.add_argument("--evidence-root", type=Path, default=REPO / ".omx" / "evidence")

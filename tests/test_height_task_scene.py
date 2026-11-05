@@ -161,6 +161,15 @@ def test_connector_may_limit_scene_velocity_iterations():
     assert physx.max_velocity_iteration_count == 1
 
 
+def test_connector_may_select_the_scene_solver():
+    case = select_height_case(REPO / "configs/task.json", case_id="height-d21d92c7e9b84f96")
+    selected = replace(case, connector={**dt_connector(), "scene_solver_type": 0})
+    task = frozen_task()
+    physx = SimpleNamespace(solver_type=1)
+    apply_case_overrides(connector_runtime_cfg(task, physx), task, derive_case_overrides(selected, task))
+    assert physx.solver_type == 0
+
+
 def test_scene_velocity_limit_refuses_a_physx_config_without_the_field():
     case = select_height_case(REPO / "configs/task.json", case_id="height-d21d92c7e9b84f96")
     limited = replace(case, connector={**dt_connector(), "scene_max_velocity_iterations": 1})
