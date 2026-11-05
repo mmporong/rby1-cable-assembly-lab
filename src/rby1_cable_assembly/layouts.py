@@ -97,7 +97,8 @@ def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("split counts must cover every height combination exactly once")
     cable = data["cable_model"]
     optional_cable_keys = {"static_friction", "dynamic_friction", "linear_damping",
-                           "angular_damping", "table_length_m", "solver_position_iterations",
+                           "angular_damping", "table_length_m", "table_route",
+                           "solver_position_iterations",
                            "solver_velocity_iterations"}
     _keys({key: value for key, value in cable.items() if key not in optional_cable_keys},
           {"link_count", "total_length_m", "radius_m", "total_mass_kg"}, "cable_model")

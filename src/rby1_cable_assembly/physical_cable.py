@@ -30,6 +30,7 @@ class PhysicalCableConfig:
     linear_damping: float = 0.0
     angular_damping: float = 0.0
     table_length_m: float | None = None
+    table_route: str = "hairpin"
     table_top_z_m: float = 0.75
     prim_path: str = "/World/Cable"
     plug_prim_path: str = "/World/Plug"
@@ -49,6 +50,8 @@ class PhysicalCableConfig:
             raise ValueError("cable table length must lie inside the total cable length")
         if self.segment_length_m <= 2 * self.radius_m:
             raise ValueError("capsule segment is too short for its radius")
+        if self.table_route not in {"hairpin", "far_edge"}:
+            raise ValueError("cable table route must be hairpin or far_edge")
         if not self.prim_path.startswith("/") or not self.plug_prim_path.startswith("/"):
             raise ValueError("USD prim paths must be absolute")
 
@@ -156,6 +159,8 @@ def tabletop_floor_boundaries(
 
     vertical_drop = anchor[2] - floor_contact_z
     vertical_links = max(1, math.ceil(vertical_drop / segment))
+    if config.table_route == "far_edge":
+        return _far_edge_boundaries(anchor, config, float(maximum[0]), vertical_drop, vertical_links)
     minimum_floor_links = math.ceil(0.30 / segment)
     table_length_m = (min(0.80, config.total_length_m * 0.40)
                       if config.table_length_m is None else config.table_length_m)
@@ -207,6 +212,43 @@ def tabletop_floor_boundaries(
 
     while len(points) < config.link_count + 1:
         points.append(points[-1] + np.asarray((0.0, -segment, 0.0)))
+    return _validate_boundaries(points, config)
+
+
+def _far_edge_boundaries(
+    anchor: np.ndarray,
+    config: PhysicalCableConfig,
+    table_max_x: float,
+    vertical_drop: float,
+    vertical_links: int,
+) -> np.ndarray:
+    """Lay the cable flat with no fold: a short exit, then straight to the far +X edge.
+
+    A fold lets the weight past the edge accelerate only a short free arm, which
+    then whips the rest off the table. A straight run has no slack to unwind, so
+    every tabletop link resists through friction from the first step.
+    """
+
+    segment = config.segment_length_m
+    edge_x = table_max_x + config.radius_m + max(config.contact_offset_m, 0.001)
+    lane_links = max(2, math.ceil((2 * config.radius_m + 0.02) / segment))
+    run_links = max(1, math.ceil((edge_x - anchor[0]) / segment))
+    floor_links = config.link_count - lane_links - run_links - vertical_links
+    if floor_links < math.ceil(0.30 / segment):
+        raise ValueError("cable is too short to reach the far edge and rest on the floor")
+    points = [anchor.copy()]
+    for _ in range(lane_links):
+        points.append(points[-1] + segment * np.asarray((0.0, -1.0, 0.0)))
+    for _ in range(run_links):
+        points.append(points[-1] + segment * np.asarray((1.0, 0.0, 0.0)))
+    full_links = vertical_links - 1
+    residual = vertical_drop - full_links * segment
+    for _ in range(full_links):
+        points.append(points[-1] + np.asarray((0.0, 0.0, -segment)))
+    outward = math.sqrt(max(segment * segment - residual * residual, 0.0))
+    points.append(points[-1] + np.asarray((outward, 0.0, -residual)))
+    while len(points) < config.link_count + 1:
+        points.append(points[-1] + segment * np.asarray((1.0, 0.0, 0.0)))
     return _validate_boundaries(points, config)
 
 

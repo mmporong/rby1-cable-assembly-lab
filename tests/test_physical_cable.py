@@ -70,6 +70,21 @@ def test_table_length_moves_cable_from_the_floor_onto_the_table():
     assert on_table(longer) > on_table(shorter)
 
 
+def test_far_edge_route_runs_straight_and_ends_on_the_floor():
+    config = MODULE.PhysicalCableConfig(link_count=96, total_length_m=2.0, radius_m=0.004, total_mass_kg=0.06,
+                                        table_route="far_edge", table_top_z_m=0.75)
+    points = MODULE.tabletop_floor_boundaries(
+        (0.55, -0.257, 0.754), (0, -1, 0), config,
+        table_bounds_min=(0.45, -0.41, 0.0), table_bounds_max=(1.28, 0.41, 0.75),
+    )
+    on_table = points[points[:, 2] > 0.75]
+    assert np.all(np.diff(on_table[:, 0]) >= -1e-12)
+    assert on_table[:, 0].max() > 1.28
+    assert np.all(points[:, 1] >= -0.3)
+    assert points[-1, 2] == pytest.approx(0.004, abs=1e-9)
+    assert points[-1, 0] > 1.28
+
+
 def test_hanging_section_starts_plumb_so_it_does_not_collapse():
     config = MODULE.PhysicalCableConfig(link_count=96, total_length_m=2.0, radius_m=0.004, total_mass_kg=0.06,
                                         table_top_z_m=0.75)
