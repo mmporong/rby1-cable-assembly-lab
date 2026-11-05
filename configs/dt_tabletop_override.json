@@ -1,0 +1,135 @@
+{
+  "connector": {
+    "name": "dt-sealed-v1",
+    "plug_usd": "connector_dt_plug.usda",
+    "socket_usd": "connector_dt_socket.usda",
+    "plug_collider_min_z_m": -0.00985,
+    "socket_collider_min_z_m": -0.00985,
+    "plug_local_cable_anchor_m": [
+      0.0,
+      -0.024,
+      -0.00595
+    ],
+    "frames": {
+      "socket_entry": {
+        "position_m": [
+          0.0,
+          -0.025,
+          0.0
+        ],
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "plug_tip": {
+        "position_m": [
+          0.0,
+          0.024,
+          0.0
+        ],
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "evaluation": {
+      "assembled_depth_m": 0.018,
+      "max_depth_m": 0.0195,
+      "max_lateral_error_m": 0.0002
+    },
+    "controller": {
+      "left_gripper_grasp_magnitude_m": 0.0074,
+      "right_gripper_grasp_magnitude_m": 0.0064,
+      "insert_timeout_s": 60.0
+    }
+  },
+  "height_ik": {
+    "nullspace_gain": 0.3,
+    "preferred_error_limit_rad": 0.015,
+    "pregrasp_distance_m": 0.002,
+    "grasp_frames": {
+      "right_grasp": {
+        "position_m": [
+          0.0,
+          -0.0125,
+          0.02365
+        ],
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "left_grasp": {
+        "position_m": [
+          0.0,
+          0.016,
+          0.02755
+        ],
+        "quaternion_wxyz": [
+          0.9762960071199334,
+          -0.21643961393810288,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "preferred_joint_overrides_rad": {
+      "torso_0": -0.05,
+      "torso_1": 0.721,
+      "torso_2": -0.581,
+      "torso_3": 0.097,
+      "torso_4": 0.005,
+      "torso_5": -0.011,
+      "left_arm_0": 0.183,
+      "left_arm_1": 0.287,
+      "left_arm_2": 0.112,
+      "left_arm_3": -2.005,
+      "left_arm_4": 0.716,
+      "left_arm_5": 1.616,
+      "left_arm_6": -0.009,
+      "right_arm_0": 0.155,
+      "right_arm_1": -0.229,
+      "right_arm_2": -0.02,
+      "right_arm_3": -1.986,
+      "right_arm_4": -0.283,
+      "right_arm_5": 1.597,
+      "right_arm_6": -0.013
+    },
+    "align_preferred_joint_overrides_rad": {
+      "torso_0": -0.008,
+      "torso_1": 0.503,
+      "torso_2": -0.391,
+      "torso_3": -0.026,
+      "torso_4": -0.149,
+      "torso_5": -0.071,
+      "left_arm_0": -0.328,
+      "left_arm_1": 0.063,
+      "left_arm_2": -0.378,
+      "left_arm_3": -1.809,
+      "left_arm_4": 0.393,
+      "left_arm_5": 1.825,
+      "left_arm_6": 0.67,
+      "right_arm_0": -0.374,
+      "right_arm_1": -0.063,
+      "right_arm_2": 0.406,
+      "right_arm_3": -1.71,
+      "right_arm_4": -0.329,
+      "right_arm_5": 1.84,
+      "right_arm_6": -0.558
+    }
+  },
+  "cable_model": {
+    "static_friction": 2.0,
+    "dynamic_friction": 1.8,
+    "linear_damping": 0.3,
+    "angular_damping": 3.0
+  }
+}

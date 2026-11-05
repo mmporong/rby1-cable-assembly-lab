@@ -50,6 +50,16 @@ def copy_sources(packet: Path) -> None:
         (packet / name).write_bytes((TOOLS / name).read_bytes())
 
 
+def load_override(value: str | None) -> dict | None:
+    """Read inline JSON, or a repository-relative file when given as @path."""
+
+    if not value:
+        return None
+    if value.startswith("@"):
+        return json.loads((REPO / value[1:]).read_text(encoding="utf-8"))
+    return json.loads(value)
+
+
 def apply_task_override(packet: Path, override: dict) -> None:
     """Change only this packet's copy; the repository config stays the baseline."""
 
@@ -90,7 +100,7 @@ def build(args: argparse.Namespace) -> dict[str, object]:
         raise SystemExit("src, configs, or tools have uncommitted changes")
     packet.mkdir(parents=True)
     copy_sources(packet)
-    override = json.loads(args.task_override) if args.task_override else None
+    override = load_override(args.task_override)
     if override:
         apply_task_override(packet, override)
     spec = {
@@ -148,7 +158,7 @@ def parser() -> argparse.ArgumentParser:
     root.add_argument("--video-resolution", default="1920x1080")
     root.add_argument("--video-fps", type=int, default=30)
     root.add_argument("--cable-mode", choices=("physical", "none"), default="physical")
-    root.add_argument("--task-override", help="JSON merged into this packet's configs/task.json")
+    root.add_argument("--task-override", help="JSON or @file merged into this packet's configs/task.json")
     root.add_argument("--allow-busy-gpu", action="store_true", help="run alongside another job")
     root.add_argument("--allow-dirty", action="store_true")
     root.add_argument("--evidence-root", type=Path, default=REPO / ".omx" / "evidence")

@@ -64,6 +64,14 @@ def test_task_override_changes_only_the_packet_copy(tmp_path):
     assert hashlib.sha256((run_dir / "packet/configs/task.json").read_bytes()).hexdigest() == spec["packet_sha256"]["configs/task.json"]
 
 
+def test_stored_dt_override_applies_to_a_packet(tmp_path):
+    run_dir, _ = build_packet(tmp_path, "--task-override", "@configs/dt_tabletop_override.json")
+    task = json.loads((run_dir / "packet/configs/task.json").read_text(encoding="utf-8"))
+    assert task["connector"]["name"] == "dt-sealed-v1"
+    assert task["cable_model"]["static_friction"] == 2.0
+    assert len(task["height_ik"]["preferred_joint_overrides_rad"]) == 20
+
+
 def test_packet_refuses_to_reuse_a_run_directory(tmp_path):
     build_packet(tmp_path)
     with pytest.raises(SystemExit):
