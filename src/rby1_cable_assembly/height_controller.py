@@ -1451,8 +1451,13 @@ def make_height_controller_env_type(base_cls: type) -> type:
                         torch.tensor(carrying, device=self.device, dtype=current.dtype).expand_as(current),
                         preferred,
                     )
-                return limited_preferred_posture(
+                # The approach needs the full pull so the torso leans before the arms
+                # straighten; once parts are held, task motion must come first.
+                limited = limited_preferred_posture(
                     preferred, current, self._height_controller_config.preferred_error_limit_rad
+                )
+                return torch.where(
+                    (self._phase >= int(AssemblyPhase.CHECK_LIFT)).unsqueeze(-1), limited, preferred
                 )
             if self._height_preferred_posture is None:
                 self._height_preferred_posture = current.detach().clone()
