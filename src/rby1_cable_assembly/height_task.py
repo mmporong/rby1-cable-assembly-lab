@@ -14,6 +14,13 @@ from .assets import EXPECTED_FILES, file_sha256
 from .layouts import generate_manifest, load_config
 
 
+CONTROLLED_JOINT_ORDER = (
+    *(f"torso_{index}" for index in range(6)),
+    *(f"left_arm_{index}" for index in range(7)),
+    *(f"right_arm_{index}" for index in range(7)),
+)
+
+
 @dataclass(frozen=True)
 class HeightCase:
     case_id: str
@@ -23,6 +30,7 @@ class HeightCase:
     assembly_frame_origin_world_m: tuple[float, float, float]
     pregrasp_clearance_m: float
     cable_model: dict[str, Any] | None = None
+    height_ik: dict[str, Any] | None = None
 
     @property
     def table_top_world_m(self) -> float:
@@ -49,12 +57,14 @@ def select_height_case(config_path: str | Path, *, case_id: str | None = None,
             raise ValueError("height case index is outside the selected split")
         record = records[index]
     layout = record["layout"]
+    config = load_config(config_path)
     return HeightCase(record["case_id"], split,
                       tuple(layout["plug_support_top_world_m"]),
                       tuple(layout["adapter_support_top_world_m"]),
                       tuple(layout["assembly_frame_origin_world_m"]),
                       float(layout["pregrasp_clearance_m"]),
-                      deepcopy(load_config(config_path)["cable_model"]))
+                      deepcopy(config["cable_model"]),
+                      deepcopy(config.get("height_ik")))
 
 
 def derive_case_overrides(case: HeightCase, frozen_task: dict[str, Any]) -> dict[str, Any]:
@@ -78,6 +88,9 @@ def derive_case_overrides(case: HeightCase, frozen_task: dict[str, Any]) -> dict
     preferred = [*controller["torso_work_joint_positions_rad"], *initial_arm, *initial_arm]
     if len(preferred) != 20:
         raise ValueError("source preferred torso/arm posture must have 20 joints")
+    tuning = case.height_ik or {}
+    for name, value in tuning.get("preferred_joint_overrides_rad", {}).items():
+        preferred[CONTROLLED_JOINT_ORDER.index(name)] = float(value)
     return {
         "case": asdict(case),
         "nominal_plug_initial_position_m": list(frozen_task["plug"]["initial_position_m"]),
@@ -99,7 +112,7 @@ def derive_case_overrides(case: HeightCase, frozen_task: dict[str, Any]) -> dict
         "height_coupled_ik": {
             "damping": float(controller.get("dls_damping", 0.1)),
             "max_joint_delta_rad": float(controller.get("max_joint_delta_rad", 0.005)),
-            "nullspace_gain": 0.05,
+            "nullspace_gain": float(tuning.get("nullspace_gain", 0.05)),
             "joint_limit_margin_rad": 1.0e-4,
             "workspace_torso_1_upper_rad": 0.94,
             "preferred_joint_positions_rad": preferred,

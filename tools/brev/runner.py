@@ -35,7 +35,7 @@ def verify_packet(spec):
     busy = subprocess.check_output(
         ["nvidia-smi", "--query-compute-apps=pid", "--format=csv,noheader"], text=True
     ).strip()
-    assert not busy, "GPU already has compute processes"
+    assert spec.get("allow_busy_gpu") or not busy, "GPU already has compute processes"
 
 
 def runtime_budget(spec, now=None):

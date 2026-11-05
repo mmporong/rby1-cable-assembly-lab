@@ -49,7 +49,7 @@ def _heights(value: Any, name: str) -> tuple[float, ...]:
 def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
     """Validate only the proposal contract; IK, collisions and physics are separate gates."""
     data = deepcopy(dict(config))
-    _keys(data, {
+    _keys({key: value for key, value in data.items() if key != "height_ik"}, {
         "schema_version", "task_id", "units", "parameter_status", "coordinate_frame",
         "height_change", "base_mode", "cable_tail", "seed", "sources", "assembly",
         "split_counts", "cable_model", "controller_contract",
@@ -95,6 +95,10 @@ def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
     total = math.prod(len(group) for group in levels)
     if sum(counts.values()) != total:
         raise ValueError("split counts must cover every height combination exactly once")
+    tuning = data.get("height_ik", {})
+    unknown_tuning = set(tuning) - {"nullspace_gain", "preferred_joint_overrides_rad"}
+    if unknown_tuning:
+        raise ValueError(f"unknown height_ik keys: {sorted(unknown_tuning)}")
     cable = data["cable_model"]
     optional_cable_keys = {"static_friction", "dynamic_friction", "linear_damping",
                            "angular_damping", "table_length_m", "table_route",

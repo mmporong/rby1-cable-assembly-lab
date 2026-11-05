@@ -1,4 +1,5 @@
 from copy import deepcopy
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -61,6 +62,19 @@ def test_case_selection_does_not_move_a_case_across_splits():
         select_height_case(REPO / "configs/task.json", case_id=case.case_id, split="eval")
     with pytest.raises(ValueError, match="outside"):
         select_height_case(REPO / "configs/task.json", index=-1)
+
+
+def test_height_ik_tuning_changes_only_the_named_preferred_joint():
+    case = select_height_case(REPO / "configs/task.json", case_id="height-d21d92c7e9b84f96")
+    base = derive_case_overrides(case, frozen_task())["height_coupled_ik"]
+    tuned_case = replace(case, height_ik={"nullspace_gain": 0.15,
+                                          "preferred_joint_overrides_rad": {"right_arm_1": -0.6}})
+    tuned = derive_case_overrides(tuned_case, frozen_task())["height_coupled_ik"]
+    assert tuned["nullspace_gain"] == 0.15
+    changed = [index for index, (a, b) in enumerate(zip(base["preferred_joint_positions_rad"],
+                                                        tuned["preferred_joint_positions_rad"])) if a != b]
+    assert changed == [14]
+    assert tuned["preferred_joint_positions_rad"][14] == -0.6
 
 
 def test_unequal_surfaces_are_rejected_even_without_a_cable_model():

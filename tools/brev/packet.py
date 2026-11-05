@@ -113,6 +113,7 @@ def build(args: argparse.Namespace) -> dict[str, object]:
         "video_fps": args.video_fps,
         "cable_mode": args.cable_mode,
         "task_override": override,
+        "allow_busy_gpu": args.allow_busy_gpu,
         "repo_commit": commit,
         "packet_sha256": {name: sha256(packet / name) for name in listing(packet)},
     }
@@ -148,6 +149,7 @@ def parser() -> argparse.ArgumentParser:
     root.add_argument("--video-fps", type=int, default=30)
     root.add_argument("--cable-mode", choices=("physical", "none"), default="physical")
     root.add_argument("--task-override", help="JSON merged into this packet's configs/task.json")
+    root.add_argument("--allow-busy-gpu", action="store_true", help="run alongside another job")
     root.add_argument("--allow-dirty", action="store_true")
     root.add_argument("--evidence-root", type=Path, default=REPO / ".omx" / "evidence")
     return root
