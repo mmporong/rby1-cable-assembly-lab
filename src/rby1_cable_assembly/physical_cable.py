@@ -50,8 +50,8 @@ class PhysicalCableConfig:
             raise ValueError("cable table length must lie inside the total cable length")
         if self.segment_length_m <= 2 * self.radius_m:
             raise ValueError("capsule segment is too short for its radius")
-        if self.table_route not in {"hairpin", "far_edge"}:
-            raise ValueError("cable table route must be hairpin or far_edge")
+        if self.table_route not in {"hairpin", "far_edge", "right_edge"}:
+            raise ValueError("cable table route must be hairpin, far_edge or right_edge")
         if not self.prim_path.startswith("/") or not self.plug_prim_path.startswith("/"):
             raise ValueError("USD prim paths must be absolute")
 
@@ -161,6 +161,8 @@ def tabletop_floor_boundaries(
     vertical_links = max(1, math.ceil(vertical_drop / segment))
     if config.table_route == "far_edge":
         return _far_edge_boundaries(anchor, config, float(maximum[0]), vertical_drop, vertical_links)
+    if config.table_route == "right_edge":
+        return _right_edge_boundaries(anchor, config, float(minimum[1]), vertical_drop, vertical_links)
     minimum_floor_links = math.ceil(0.30 / segment)
     table_length_m = (min(0.80, config.total_length_m * 0.40)
                       if config.table_length_m is None else config.table_length_m)
@@ -249,6 +251,39 @@ def _far_edge_boundaries(
     points.append(points[-1] + np.asarray((outward, 0.0, -residual)))
     while len(points) < config.link_count + 1:
         points.append(points[-1] + segment * np.asarray((1.0, 0.0, 0.0)))
+    return _validate_boundaries(points, config)
+
+
+def _right_edge_boundaries(
+    anchor: np.ndarray,
+    config: PhysicalCableConfig,
+    table_min_y: float,
+    vertical_drop: float,
+    vertical_links: int,
+) -> np.ndarray:
+    """Run straight out of the plug's rear face to the -Y edge, then down to the floor.
+
+    The cable leaves along the plug's own axis, so its tension pulls the plug
+    back without twisting it in the grip.
+    """
+
+    segment = config.segment_length_m
+    edge_y = table_min_y - config.radius_m - max(config.contact_offset_m, 0.001)
+    run_links = max(1, math.ceil((anchor[1] - edge_y) / segment))
+    floor_links = config.link_count - run_links - vertical_links
+    if floor_links < math.ceil(0.30 / segment):
+        raise ValueError("cable is too short to reach the right edge and rest on the floor")
+    points = [anchor.copy()]
+    for _ in range(run_links):
+        points.append(points[-1] + np.asarray((0.0, -segment, 0.0)))
+    full_links = vertical_links - 1
+    residual = vertical_drop - full_links * segment
+    for _ in range(full_links):
+        points.append(points[-1] + np.asarray((0.0, 0.0, -segment)))
+    outward = math.sqrt(max(segment * segment - residual * residual, 0.0))
+    points.append(points[-1] + np.asarray((0.0, -outward, -residual)))
+    while len(points) < config.link_count + 1:
+        points.append(points[-1] + np.asarray((0.0, -segment, 0.0)))
     return _validate_boundaries(points, config)
 
 

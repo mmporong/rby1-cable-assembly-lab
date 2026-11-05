@@ -435,3 +435,31 @@ def test_existing_smoke_evidence_is_rejected_before_isaac_import(monkeypatch, tm
     with pytest.raises(FileExistsError):
         smoke.main()
     assert report.read_text() == '{"passed":true}\n'
+
+
+def _right_edge_points(total_length_m=2.0):
+    config = MODULE.PhysicalCableConfig(
+        link_count=96, total_length_m=total_length_m, radius_m=0.004, total_mass_kg=0.06,
+        table_top_z_m=0.75, table_route="right_edge",
+    )
+    anchor = np.asarray((0.55, -0.264, 0.75 + config.radius_m + 0.0001))
+    points = MODULE.tabletop_floor_boundaries(
+        anchor, (0.0, -1.0, 0.0), config,
+        table_bounds_min=(0.452535, -0.4095, 0.0), table_bounds_max=(1.284535, 0.4095, 0.75),
+    )
+    return config, anchor, points
+
+
+def test_right_edge_route_leaves_straight_along_the_plug_axis_and_rests_on_the_floor():
+    config, anchor, points = _right_edge_points()
+    assert np.allclose(points[:, 0], anchor[0])
+    on_table = points[points[:, 2] > 0.75]
+    assert on_table[:, 1].min() < -0.4095 - config.radius_m
+    assert np.all(np.diff(points[:, 1]) <= 1.0e-12)
+    assert points[-1, 2] == pytest.approx(config.radius_m)
+    assert np.linalg.norm(np.diff(points, axis=0), axis=1) == pytest.approx(config.segment_length_m)
+
+
+def test_right_edge_route_refuses_a_cable_that_cannot_reach_the_floor():
+    with pytest.raises(ValueError, match="too short"):
+        _right_edge_points(total_length_m=0.9)
