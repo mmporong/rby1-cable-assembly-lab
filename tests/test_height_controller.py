@@ -1355,3 +1355,23 @@ def test_height_report_replaces_nominal_claims_without_inventing_success(tmp_pat
     assert report["runtime_height_controller"] == {"controlled_dof": 20}
     assert report["runtime_height_overlay"] == {"cable_reference_plane_z_m": 0.68}
     assert report["training_executed"] is False
+
+
+def test_insert_entry_waits_for_the_socket_to_reach_the_assembly_goal():
+    from rby1_cable_assembly.height_controller import socket_at_assembly_goal
+
+    goal = np.array([[0.55, 0.0, 1.02]])
+    assert socket_at_assembly_goal(np.array([[0.55, 0.0, 1.0185]]), goal).tolist() == [True]
+    # Run r1: both hands rising with the parts already aligned to each other.
+    assert socket_at_assembly_goal(np.array([[0.5505, -0.0018, 0.92]]), goal).tolist() == [False]
+    assert socket_at_assembly_goal(np.array([[0.55, 0.004, 1.02]]), goal).tolist() == [False]
+
+
+def test_insert_entry_gate_accepts_tensors():
+    torch = pytest.importorskip("torch")
+    from rby1_cable_assembly.height_controller import socket_at_assembly_goal
+
+    goal = torch.tensor([[0.55, 0.0, 1.02], [0.55, 0.0, 1.02]])
+    socket = torch.tensor([[0.55, 0.0, 1.021], [0.55, 0.0, 0.92]])
+    assert socket_at_assembly_goal(socket, goal).tolist() == [True, False]
+

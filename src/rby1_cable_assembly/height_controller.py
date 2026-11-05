@@ -22,6 +22,7 @@ TORSO_1_CONTROLLED_INDEX = 1
 CLEARANCE_POSTURE_TOLERANCE_RAD = 0.003
 ALIGN_SETTLE_LINEAR_ERROR_M = 0.002
 ALIGN_SETTLE_ANGULAR_ERROR_RAD = 0.01
+INSERT_ENTRY_SOCKET_TOLERANCE_M = 0.003
 ALIGNMENT_INTEGRAL_GAIN = 0.25
 INSERT_ARM_MAX_RAW_DELTA_RAD = 0.005
 VERTICAL_LIFT_TRANSLATION_BOUND_M = 0.010
@@ -510,6 +511,23 @@ def alignment_settle_mask(
         & (linear < ALIGN_SETTLE_LINEAR_ERROR_M)
         & (angular < ALIGN_SETTLE_ANGULAR_ERROR_RAD)
     )
+
+
+def socket_at_assembly_goal(
+    socket_position: Any,
+    goal_position: Any,
+    tolerance_m: float = INSERT_ENTRY_SOCKET_TOLERANCE_M,
+):
+    """Admit INSERT only at the goal.
+
+    The source gate reads the plug relative to the socket, which is already true
+    while both hands rise together toward the assembly height.
+    """
+
+    if hasattr(socket_position, "new_tensor"):
+        return (socket_position - goal_position).norm(dim=-1) < tolerance_m
+    offset = np.asarray(socket_position, dtype=np.float64) - np.asarray(goal_position, dtype=np.float64)
+    return np.linalg.norm(offset, axis=-1) < tolerance_m
 
 
 def suppress_settle_nullspace(preferred: Any, current: Any, mask: Any):
@@ -1437,6 +1455,16 @@ def make_height_controller_env_type(base_cls: type) -> type:
             self._height_alignment_integral_active[env_selector] = False
             self._height_alignment_integral_fixed_mask[env_selector] = False
 
+        def _transition_where(self, mask, phase, now, *args, **kwargs):
+            if phase == AssemblyPhase.INSERT:
+                goal = self.scene.env_origins + torch.tensor(
+                    self.cfg.assembly_socket_goal_m,
+                    device=self.device,
+                    dtype=self.scene.env_origins.dtype,
+                )
+                mask = mask & socket_at_assembly_goal(self.socket.data.root_pos_w, goal)
+            super()._transition_where(mask, phase, now, *args, **kwargs)
+
         def _preferred_posture(self, current):
             configured = self._height_controller_config.preferred_joint_positions_rad
             if configured is not None:
@@ -2022,6 +2050,7 @@ __all__ = [
     "initial_clearance_joint_positions",
     "make_height_controller_env_type",
     "stack_bimanual_jacobian",
+    "socket_at_assembly_goal",
     "suppress_settle_nullspace",
     "update_vertical_lift_pose_latch",
     "vertical_lift_mask",
