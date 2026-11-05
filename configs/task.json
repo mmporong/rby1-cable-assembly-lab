@@ -45,7 +45,10 @@
     "link_count": 96,
     "total_length_m": 2.0,
     "radius_m": 0.004,
-    "total_mass_kg": 0.06
+    "total_mass_kg": 0.06,
+    "static_friction": 1.2,
+    "dynamic_friction": 1.0,
+    "table_route": "far_edge"
   },
   "controller_contract": {
     "pickup_transport_torso": "reference_controller",

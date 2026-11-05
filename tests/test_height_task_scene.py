@@ -39,6 +39,7 @@ def test_case_roots_use_collider_underside_and_keep_evaluation_protected():
     )
     assert overrides["cable_model"] == {
         "link_count": 96, "total_length_m": 2.0, "radius_m": .004, "total_mass_kg": .06,
+        "static_friction": 1.2, "dynamic_friction": 1.0, "table_route": "far_edge",
     }
     assert len(overrides["height_coupled_ik"]["preferred_joint_positions_rad"]) == 20
     cfg = SimpleNamespace(rj45_task=task, plug=SimpleNamespace(init_state=SimpleNamespace()),
