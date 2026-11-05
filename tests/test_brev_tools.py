@@ -72,6 +72,27 @@ def test_stored_dt_override_applies_to_a_packet(tmp_path):
     assert len(task["height_ik"]["preferred_joint_overrides_rad"]) == 20
 
 
+def test_case_postures_select_the_requested_case(tmp_path):
+    case_id = "height-d21d92c7e9b84f96"
+    designed = json.loads((packet.REPO / "configs/dt_case_postures.json").read_text(encoding="utf-8"))[case_id]
+    run_dir, _ = build_packet(tmp_path, "--task-override", "@configs/dt_tabletop_override.json",
+                              "--case-id", case_id, "--case-postures", "configs/dt_case_postures.json")
+    tuning = json.loads((run_dir / "packet/configs/task.json").read_text(encoding="utf-8"))["height_ik"]
+    assert tuning["preferred_joint_overrides_rad"] == designed["preferred_joint_overrides_rad"]
+    assert tuning["align_preferred_joint_overrides_rad"] == designed["align_preferred_joint_overrides_rad"]
+    assert tuning["nullspace_gain"] == 0.3
+
+
+def test_case_postures_refuse_an_unknown_case(tmp_path):
+    with pytest.raises(SystemExit, match="no designed posture"):
+        build_packet(tmp_path, "--case-id", "height-unknown", "--case-postures", "configs/dt_case_postures.json")
+
+
+def test_deadline_in_z_form_is_written_for_python_310():
+    assert packet.normalized_deadline("2030-01-01T00:00:00Z") == "2030-01-01T00:00:00+00:00"
+    assert packet.normalized_deadline("2030-01-01T00:00:00+00:00") == "2030-01-01T00:00:00+00:00"
+
+
 def test_packet_refuses_to_reuse_a_run_directory(tmp_path):
     build_packet(tmp_path)
     with pytest.raises(SystemExit):

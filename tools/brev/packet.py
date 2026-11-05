@@ -60,6 +60,25 @@ def load_override(value: str | None) -> dict | None:
     return json.loads(value)
 
 
+def with_case_postures(override: dict | None, path: str, case_id: str) -> dict:
+    """Add the postures designed for one case to the shared override."""
+
+    postures = json.loads((REPO / path).read_text(encoding="utf-8"))
+    if case_id not in postures:
+        raise SystemExit(f"no designed posture for case {case_id}")
+    merged = json.loads(json.dumps(override or {}))
+    height_ik = merged.setdefault("height_ik", {})
+    for key in ("preferred_joint_overrides_rad", "align_preferred_joint_overrides_rad"):
+        height_ik[key] = postures[case_id][key]
+    return merged
+
+
+def normalized_deadline(value: str) -> str:
+    """Spell UTC as +00:00: the runtime's Python 3.10 cannot parse a Z suffix."""
+
+    return value[:-1] + "+00:00" if value.endswith("Z") else value
+
+
 def apply_task_override(packet: Path, override: dict) -> None:
     """Change only this packet's copy; the repository config stays the baseline."""
 
@@ -101,6 +120,8 @@ def build(args: argparse.Namespace) -> dict[str, object]:
     packet.mkdir(parents=True)
     copy_sources(packet)
     override = load_override(args.task_override)
+    if args.case_postures:
+        override = with_case_postures(override, args.case_postures, args.case_id)
     if override:
         apply_task_override(packet, override)
     spec = {
@@ -108,7 +129,7 @@ def build(args: argparse.Namespace) -> dict[str, object]:
         "mode": args.mode,
         "case_id": args.case_id,
         "split": args.split,
-        "deadline_utc": args.deadline_utc,
+        "deadline_utc": normalized_deadline(args.deadline_utc),
         "max_runtime_s": args.max_runtime_s,
         "runtime_root": args.runtime_root,
         "python": f"{args.runtime_root}/.venv-isaac/bin/python",
@@ -159,6 +180,7 @@ def parser() -> argparse.ArgumentParser:
     root.add_argument("--video-fps", type=int, default=30)
     root.add_argument("--cable-mode", choices=("physical", "none"), default="physical")
     root.add_argument("--task-override", help="JSON or @file merged into this packet's configs/task.json")
+    root.add_argument("--case-postures", help="repository-relative JSON of postures keyed by case id")
     root.add_argument("--allow-busy-gpu", action="store_true", help="run alongside another job")
     root.add_argument("--allow-dirty", action="store_true")
     root.add_argument("--evidence-root", type=Path, default=REPO / ".omx" / "evidence")
