@@ -21,6 +21,10 @@ CONTROLLED_JOINT_ORDER = (
 )
 
 
+CONNECTOR_EVALUATION_KEYS = ("assembled_depth_m", "max_depth_m", "max_lateral_error_m")
+CONNECTOR_CONTROLLER_KEYS = ("left_gripper_grasp_magnitude_m", "right_gripper_grasp_magnitude_m")
+
+
 @dataclass(frozen=True)
 class HeightCase:
     case_id: str
@@ -31,6 +35,7 @@ class HeightCase:
     pregrasp_clearance_m: float
     cable_model: dict[str, Any] | None = None
     height_ik: dict[str, Any] | None = None
+    connector: dict[str, Any] | None = None
 
     @property
     def table_top_world_m(self) -> float:
@@ -64,7 +69,8 @@ def select_height_case(config_path: str | Path, *, case_id: str | None = None,
                       tuple(layout["assembly_frame_origin_world_m"]),
                       float(layout["pregrasp_clearance_m"]),
                       deepcopy(config["cable_model"]),
-                      deepcopy(config.get("height_ik")))
+                      deepcopy(config.get("height_ik")),
+                      deepcopy(config.get("connector")))
 
 
 def derive_case_overrides(case: HeightCase, frozen_task: dict[str, Any]) -> dict[str, Any]:
@@ -80,6 +86,14 @@ def derive_case_overrides(case: HeightCase, frozen_task: dict[str, Any]) -> dict
             raise ValueError("connector geometry provenance does not match the frozen asset")
     plug_collider_min_z_m = geometry["plug"]["value"][0]
     socket_collider_min_z_m = geometry["socket"]["value"][0]
+    connector = deepcopy(case.connector)
+    if connector is not None:
+        plug_collider_min_z_m = connector["plug_collider_min_z_m"]
+        socket_collider_min_z_m = connector["socket_collider_min_z_m"]
+        for key in ("plug_usd", "socket_usd"):
+            path = geometry_path.parent / connector[key]
+            connector[key] = str(path.resolve(strict=True))
+            connector[key + "_sha256"] = file_sha256(path)
     initial_surface_clearance_m = 0.0001
     controller = frozen_task["controller"]
     initial_arm = controller["initial_clearance_joint_positions_rad"]
@@ -107,7 +121,11 @@ def derive_case_overrides(case: HeightCase, frozen_task: dict[str, Any]) -> dict
         "assembly_socket_goal_m": list(case.assembly_frame_origin_world_m),
         "cable_reference_plane_z_m": case.table_top_world_m,
         "cable_model": deepcopy(case.cable_model),
-        "plug_local_cable_anchor_m": [0.0, -0.01637, sum(geometry["plug"]["value"]) / 2],
+        "plug_local_cable_anchor_m": (
+            [0.0, -0.01637, sum(geometry["plug"]["value"]) / 2]
+            if connector is None else list(connector["plug_local_cable_anchor_m"])
+        ),
+        "connector": connector,
         "scene_mode": "common_tabletop_floor_cable",
         "part_collider_local_min_z_m": {"plug": plug_collider_min_z_m,
                                          "socket": socket_collider_min_z_m},
@@ -151,6 +169,11 @@ def validate_allowlisted_diff(before: dict[str, Any], after: dict[str, Any]) -> 
              "table.top_height_m", *(f"controller.{key}" for key in LEGACY_PREGRASP_KEYS),
              *(f"frames.{frame}.{field}" for frame in ("left_grasp", "right_grasp")
                for field in ("position_m", "quaternion_wxyz"))}
+    if new.get("height_runtime_overlay.connector.name") is not None:
+        exact |= {*(f"frames.{frame}.{field}" for frame in ("socket_entry", "plug_tip")
+                    for field in ("position_m", "quaternion_wxyz")),
+                  *(f"evaluation.{key}" for key in CONNECTOR_EVALUATION_KEYS),
+                  *(f"controller.{key}" for key in CONNECTOR_CONTROLLER_KEYS)}
     prefixes = ("controller.height_coupled_ik.", "height_runtime_overlay.")
     absent = object()
     for path in old.keys() | new.keys():
@@ -176,6 +199,11 @@ def apply_case_overrides(cfg: Any, validated_task: dict[str, Any], overrides: di
         if name not in {"left_grasp", "right_grasp"} or set(frame) != {"position_m", "quaternion_wxyz"}:
             raise ValueError("height grasp frames may only replace a full hand grasp frame")
         updated["frames"][name] = deepcopy(frame)
+    connector = overrides.get("connector")
+    if connector is not None:
+        updated["frames"].update(deepcopy(connector["frames"]))
+        updated["evaluation"].update(deepcopy(connector["evaluation"]))
+        updated["controller"].update(deepcopy(connector["controller"]))
     updated["height_runtime_overlay"] = deepcopy(overrides)
     validate_allowlisted_diff(before, updated)
     validated_task.clear()
@@ -184,6 +212,13 @@ def apply_case_overrides(cfg: Any, validated_task: dict[str, Any], overrides: di
     cfg.socket.init_state.pos = tuple(overrides["socket_initial_position_m"])
     cfg.assembly_socket_goal_m = tuple(overrides["assembly_socket_goal_m"])
     cfg.pregrasp_above_height_m = float(overrides["pregrasp_clearance_m"])
+    if connector is not None:
+        cfg.plug.spawn.usd_path = connector["plug_usd"]
+        cfg.socket.spawn.usd_path = connector["socket_usd"]
+        for key, value in connector["evaluation"].items():
+            setattr(cfg, key, float(value))
+        for key, value in connector["controller"].items():
+            setattr(cfg, key, float(value))
     if overrides["pregrasp_distance_m"] is not None:
         cfg.pregrasp_distance_m = float(overrides["pregrasp_distance_m"])
     # The frozen loader cached these heights before the overlay; parts start upright.

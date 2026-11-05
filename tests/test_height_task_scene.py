@@ -110,6 +110,57 @@ def test_pregrasp_gate_override_reaches_the_environment_config():
     assert cfg.pregrasp_distance_m == 0.001
 
 
+def dt_connector():
+    frame = {"position_m": [0.0, -0.0125, 0.02365], "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]}
+    return {
+        "name": "dt-sealed-v1", "plug_usd": "connector_dt_plug.usda", "socket_usd": "connector_dt_socket.usda",
+        "plug_collider_min_z_m": -0.00985, "socket_collider_min_z_m": -0.00985,
+        "plug_local_cable_anchor_m": [0.0, -0.024, -0.00595],
+        "frames": {"socket_entry": {"position_m": [0.0, -0.025, 0.0], "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]},
+                   "plug_tip": {"position_m": [0.0, 0.024, 0.0], "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]},
+                   "right_grasp": frame},
+        "evaluation": {"assembled_depth_m": 0.018, "max_depth_m": 0.0195, "max_lateral_error_m": 0.0002},
+        "controller": {"left_gripper_grasp_magnitude_m": 0.0074, "right_gripper_grasp_magnitude_m": 0.0064},
+    }
+
+
+def test_connector_replaces_assets_frames_and_only_listed_evaluation_limits():
+    case = select_height_case(REPO / "configs/task.json", case_id="height-d21d92c7e9b84f96")
+    tuned = replace(case, connector=dt_connector())
+    task = frozen_task()
+    before = deepcopy(task)
+    overrides = derive_case_overrides(tuned, task)
+    assert overrides["plug_initial_position_m"][2] == pytest.approx(0.68 + 0.00985 + 0.0001)
+    assert overrides["connector"]["plug_usd_sha256"]
+    cfg = SimpleNamespace(rj45_task=task, plug=SimpleNamespace(init_state=SimpleNamespace(), spawn=SimpleNamespace()),
+                          socket=SimpleNamespace(init_state=SimpleNamespace(), spawn=SimpleNamespace()))
+    apply_case_overrides(cfg, task, overrides)
+    assert cfg.plug.spawn.usd_path.endswith("connector_dt_plug.usda")
+    assert cfg.assembled_depth_m == 0.018
+    assert cfg.right_gripper_grasp_magnitude_m == 0.0064
+    assert task["evaluation"]["max_contact_force_n"] == before["evaluation"]["max_contact_force_n"]
+    assert task["evaluation"]["max_orientation_error_rad"] == before["evaluation"]["max_orientation_error_rad"]
+    validate_allowlisted_diff(before, task)
+    task["evaluation"]["max_contact_force_n"] = 100
+    with pytest.raises(ValueError):
+        validate_allowlisted_diff(before, task)
+
+
+def test_connector_collider_clearance_matches_the_design():
+    plug = Usd.Stage.Open(str(REPO / "configs/connector_dt_plug.usda"))
+    socket = Usd.Stage.Open(str(REPO / "configs/connector_dt_socket.usda"))
+    cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_])
+    box = lambda stage, path: cache.ComputeWorldBound(stage.GetPrimAtPath(path)).ComputeAlignedBox()
+    nose = box(plug, "/Plug/Collision/nose")
+    left, right = box(socket, "/Socket/Collision/wall_left"), box(socket, "/Socket/Collision/wall_right")
+    bottom, top = box(socket, "/Socket/Collision/wall_bottom"), box(socket, "/Socket/Collision/wall_top")
+    assert right.GetMin()[0] - nose.GetMax()[0] == pytest.approx(0.0003, abs=1e-7)
+    assert nose.GetMin()[0] - left.GetMax()[0] == pytest.approx(0.0003, abs=1e-7)
+    assert top.GetMin()[2] - nose.GetMax()[2] == pytest.approx(0.0003, abs=1e-7)
+    assert nose.GetMin()[2] - bottom.GetMax()[2] == pytest.approx(0.0003, abs=1e-7)
+    assert all(prim.HasAPI(UsdPhysics.CollisionAPI) for prim in plug.GetPrimAtPath("/Plug/Collision").GetChildren())
+
+
 def test_align_preference_is_separate_from_the_grasp_preference():
     case = select_height_case(REPO / "configs/task.json", case_id="height-d21d92c7e9b84f96")
     tuned = replace(case, height_ik={"preferred_joint_overrides_rad": {"right_arm_1": -0.6},

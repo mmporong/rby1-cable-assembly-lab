@@ -1,0 +1,149 @@
+#usda 1.0
+(
+    defaultPrim = "Socket"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Socket" (
+    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    customData = {
+        dictionary connector = {
+            string model = "simplified_sealed_automotive_form_no_contacts_no_latch"
+        }
+    }
+)
+{
+    float physics:mass = 0.04
+
+    def Material "ContactMaterial" (
+        prepend apiSchemas = ["PhysicsMaterialAPI"]
+    )
+    {
+        float physics:dynamicFriction = 0.6
+        float physics:restitution = 0
+        float physics:staticFriction = 0.8
+    }
+
+    def "Visual"
+    {
+        def Cube "wall_left"
+        {
+            color3f[] primvars:displayColor = [(0.13, 0.13, 0.14)]
+            double size = 1
+            float3 xformOp:scale = (0.0016, 0.02, 0.0197)
+            double3 xformOp:translate = (-0.009600000000000001, -0.015000000000000001, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "wall_right"
+        {
+            color3f[] primvars:displayColor = [(0.13, 0.13, 0.14)]
+            double size = 1
+            float3 xformOp:scale = (0.0016, 0.02, 0.0197)
+            double3 xformOp:translate = (0.009600000000000001, -0.015000000000000001, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "wall_bottom"
+        {
+            color3f[] primvars:displayColor = [(0.13, 0.13, 0.14)]
+            double size = 1
+            float3 xformOp:scale = (0.0176, 0.02, 0.00155)
+            double3 xformOp:translate = (0, -0.015000000000000001, -0.009075)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "wall_top"
+        {
+            color3f[] primvars:displayColor = [(0.13, 0.13, 0.14)]
+            double size = 1
+            float3 xformOp:scale = (0.0176, 0.02, 0.00155)
+            double3 xformOp:translate = (0, -0.015000000000000001, 0.009075)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "body"
+        {
+            color3f[] primvars:displayColor = [(0.13, 0.13, 0.14)]
+            double size = 1
+            float3 xformOp:scale = (0.0208, 0.03, 0.0197)
+            double3 xformOp:translate = (0, 0.01, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+    }
+
+    def "Collision"
+    {
+        def Cube "wall_left" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysxCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            rel material:binding:physics = </Socket/ContactMaterial>
+            bool physics:collisionEnabled = 1
+            custom float physxCollision:contactOffset = 0.00002
+            custom float physxCollision:restOffset = 0
+            double size = 1
+            float3 xformOp:scale = (0.0016, 0.02, 0.0197)
+            double3 xformOp:translate = (-0.009600000000000001, -0.015000000000000001, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "wall_right" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysxCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            rel material:binding:physics = </Socket/ContactMaterial>
+            bool physics:collisionEnabled = 1
+            custom float physxCollision:contactOffset = 0.00002
+            custom float physxCollision:restOffset = 0
+            double size = 1
+            float3 xformOp:scale = (0.0016, 0.02, 0.0197)
+            double3 xformOp:translate = (0.009600000000000001, -0.015000000000000001, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "wall_bottom" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysxCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            rel material:binding:physics = </Socket/ContactMaterial>
+            bool physics:collisionEnabled = 1
+            custom float physxCollision:contactOffset = 0.00002
+            custom float physxCollision:restOffset = 0
+            double size = 1
+            float3 xformOp:scale = (0.0176, 0.02, 0.00155)
+            double3 xformOp:translate = (0, -0.015000000000000001, -0.009075)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "wall_top" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysxCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            rel material:binding:physics = </Socket/ContactMaterial>
+            bool physics:collisionEnabled = 1
+            custom float physxCollision:contactOffset = 0.00002
+            custom float physxCollision:restOffset = 0
+            double size = 1
+            float3 xformOp:scale = (0.0176, 0.02, 0.00155)
+            double3 xformOp:translate = (0, -0.015000000000000001, 0.009075)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "body" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysxCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            rel material:binding:physics = </Socket/ContactMaterial>
+            bool physics:collisionEnabled = 1
+            custom float physxCollision:contactOffset = 0.00002
+            custom float physxCollision:restOffset = 0
+            double size = 1
+            float3 xformOp:scale = (0.0208, 0.03, 0.0197)
+            double3 xformOp:translate = (0, 0.01, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+    }
+}
+

@@ -49,7 +49,7 @@ def _heights(value: Any, name: str) -> tuple[float, ...]:
 def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
     """Validate only the proposal contract; IK, collisions and physics are separate gates."""
     data = deepcopy(dict(config))
-    _keys({key: value for key, value in data.items() if key != "height_ik"}, {
+    _keys({key: value for key, value in data.items() if key not in {"height_ik", "connector"}}, {
         "schema_version", "task_id", "units", "parameter_status", "coordinate_frame",
         "height_change", "base_mode", "cable_tail", "seed", "sources", "assembly",
         "split_counts", "cable_model", "controller_contract",
