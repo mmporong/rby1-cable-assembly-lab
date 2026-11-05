@@ -104,7 +104,8 @@ def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
     cable = data["cable_model"]
     optional_cable_keys = {"static_friction", "dynamic_friction", "linear_damping",
                            "angular_damping", "table_length_m", "table_route", "articulated",
-                           "joint_armature", "right_edge_run_m", "inertia_scale", "gravity_enabled",
+                           "joint_armature", "right_edge_run_m", "right_edge_fold_width_m",
+                           "inertia_scale", "gravity_enabled",
                            "plug_joint", "plug_joint_stiffness", "plug_joint_damping",
                            "solver_position_iterations",
                            "solver_velocity_iterations"}
