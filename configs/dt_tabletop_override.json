@@ -1,7 +1,7 @@
 {
   "connector": {
     "name": "dt-sealed-v1",
-    "bench_right_edge_y_m": -0.87,
+    "bench_right_edge_y_m": -1.04,
     "plug_usd": "connector_dt_plug.usda",
     "socket_usd": "connector_dt_socket.usda",
     "plug_collider_min_z_m": -0.00985,
@@ -46,7 +46,7 @@
     },
     "controller": {
       "left_gripper_grasp_magnitude_m": 0.0074,
-      "right_gripper_grasp_magnitude_m": 0.0064,
+      "right_gripper_grasp_magnitude_m": 0.0004,
       "insert_timeout_s": 60.0
     }
   },
@@ -129,7 +129,6 @@
   },
   "cable_model": {
     "table_route": "right_edge",
-    "right_edge_fold_width_m": 0.16,
     "static_friction": 2.0,
     "dynamic_friction": 1.8,
     "linear_damping": 0.3,

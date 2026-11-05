@@ -39,7 +39,6 @@ class PhysicalCableConfig:
     plug_joint_stiffness: float = 1000.0
     plug_joint_damping: float = 1.0
     right_edge_run_m: float = 0.0
-    right_edge_fold_width_m: float = 0.0
     table_top_z_m: float = 0.75
     prim_path: str = "/World/Cable"
     plug_prim_path: str = "/World/Plug"
@@ -283,30 +282,16 @@ def _right_edge_boundaries(
     run_links = max(1, math.ceil((anchor[1] - edge_y) / segment))
     # A run parallel to the edge adds tabletop friction against the hanging weight.
     parallel_links = math.ceil(config.right_edge_run_m / segment)
-    # Tension dies out along the straight run, so slack can lie folded at the plug
-    # end: the plug spends it while rising instead of dragging the whole run.
-    fold_links = math.ceil(config.right_edge_fold_width_m / segment)
-    lane_links = max(2, math.ceil((2 * config.radius_m + 0.02) / segment)) if fold_links else 0
-    floor_links = config.link_count - run_links - parallel_links - vertical_links - 2 * fold_links
-    if floor_links < math.ceil(0.20 / segment):
+    floor_links = config.link_count - run_links - parallel_links - vertical_links
+    if floor_links < math.ceil(0.30 / segment):
         raise ValueError("cable is too short to reach the right edge and rest on the floor")
-    if fold_links and run_links <= 2 * lane_links:
-        raise ValueError("right edge is too close to hold the cable fold")
     exit_links = run_links if parallel_links == 0 else max(1, run_links // 2)
-    if fold_links:
-        exit_links = lane_links
     points = [anchor.copy()]
     for _ in range(exit_links):
         points.append(points[-1] + np.asarray((0.0, -segment, 0.0)))
     for _ in range(parallel_links):
         points.append(points[-1] + np.asarray((segment, 0.0, 0.0)))
-    for _ in range(fold_links):
-        points.append(points[-1] + np.asarray((segment, 0.0, 0.0)))
-    for _ in range(lane_links):
-        points.append(points[-1] + np.asarray((0.0, -segment, 0.0)))
-    for _ in range(fold_links):
-        points.append(points[-1] + np.asarray((-segment, 0.0, 0.0)))
-    for _ in range(run_links - exit_links - lane_links):
+    for _ in range(run_links - exit_links):
         points.append(points[-1] + np.asarray((0.0, -segment, 0.0)))
     full_links = vertical_links - 1
     residual = vertical_drop - full_links * segment
