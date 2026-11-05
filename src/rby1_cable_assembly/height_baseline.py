@@ -12,6 +12,12 @@ from typing import Any
 from . import baseline
 from .assets import file_sha256
 from .height_controller import make_height_controller_env_type
+from .stability_source import (
+    POSE_DIFFERENCE,
+    StabilityTrace,
+    make_pose_difference_evaluator,
+    stability_velocity_source,
+)
 
 ARTIFACT_TYPE = "height_case_zero_residual_rollout_with_physical_cable"
 NO_CABLE_ARTIFACT_TYPE = "height_case_zero_residual_rollout_without_physical_cable"
@@ -127,6 +133,7 @@ def rewrite_height_report(
             "runtime_scene": runtime_reports["scene"],
             "runtime_height_controller": runtime_reports["controller"],
             "runtime_height_overlay": runtime_reports["overrides"],
+            "runtime_stability_evaluation": runtime_reports.get("stability"),
             "nominal_controller_task_success": None,
             "height_case_task_success": completed,
             "full_height_varying_task_success": None,
@@ -174,6 +181,9 @@ def _run(
     from .height_task import apply_case_overrides, derive_case_overrides
 
     original_configure = source_rj45_env.configure_rj45_task
+    original_stability = source_rj45_env.evaluate_mating_stability_samples
+    velocity_source = stability_velocity_source(case.connector)
+    stability_trace = StabilityTrace()
     configured_once = False
     runtime_reports: dict[str, Any] = {}
     layout_path = args.layout_config.expanduser().resolve(strict=True)
@@ -192,6 +202,12 @@ def _run(
             raise RuntimeError("height overrides must preserve the configured task mapping")
         configured_once = True
         runtime_reports["overrides"] = overrides
+        if velocity_source == POSE_DIFFERENCE:
+            physics_dt_s = float(cfg.sim.dt)
+            source_rj45_env.evaluate_mating_stability_samples = make_pose_difference_evaluator(
+                original_stability, physics_dt_s, stability_trace
+            )
+            runtime_reports["stability_dt_s"] = physics_dt_s
         scene_type = make_height_scene_env_type(configured_type, case)
         controller_type = make_height_controller_env_type(scene_type)
 
@@ -210,13 +226,18 @@ def _run(
         exit_code = baseline._run(args, source_root, task_path, task)
     finally:
         source_rj45_env.configure_rj45_task = original_configure
+        source_rj45_env.evaluate_mating_stability_samples = original_stability
         try:
             sys.path.remove(str(source_src))
         except ValueError:
             pass
     if not configured_once:
         raise RuntimeError("frozen RJ45 configuration was not reached")
-    if set(runtime_reports) != {"scene", "controller", "overrides"}:
+    if velocity_source == POSE_DIFFERENCE:
+        runtime_reports["stability"] = stability_trace.report(runtime_reports.pop("stability_dt_s"))
+    else:
+        runtime_reports["stability"] = {"velocity_source": velocity_source}
+    if set(runtime_reports) != {"scene", "controller", "overrides", "stability"}:
         raise RuntimeError("height runtime reports were not captured")
     scene_report = runtime_reports["scene"]
     table_provenance = verified_file_provenance(

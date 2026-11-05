@@ -1,6 +1,7 @@
 {
   "connector": {
     "name": "dt-sealed-v1",
+    "stability_velocity_source": "pose_difference",
     "plug_usd": "connector_dt_plug.usda",
     "socket_usd": "connector_dt_socket.usda",
     "plug_collider_min_z_m": -0.00985,
