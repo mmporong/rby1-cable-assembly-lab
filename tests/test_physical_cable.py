@@ -513,3 +513,22 @@ def test_right_edge_parallel_run_lengthens_the_tabletop_part_and_still_leaves_ri
     assert points[-1, 2] == pytest.approx(config.radius_m)
     _, _, straight = _right_edge_points()
     assert len(on_table) > 2 * len(straight[straight[:, 2] > 0.75])
+
+
+def test_inertia_scale_authors_a_scaled_diagonal_only_when_requested():
+    from pxr import Usd, UsdGeom, UsdPhysics
+
+    def link_inertia(scale):
+        stage = Usd.Stage.CreateInMemory()
+        plug = UsdGeom.Xform.Define(stage, "/World/Plug").GetPrim()
+        UsdPhysics.RigidBodyAPI.Apply(plug)
+        config = MODULE.PhysicalCableConfig(table_top_z_m=-10.0, inertia_scale=scale)
+        boundaries = MODULE.straight_boundaries((0.5, 0.0, 0.79), (1.0, 0.0, 0.0), config)
+        handle = MODULE.author_physical_cable(stage, config.plug_prim_path, boundaries[0], (1.0, 0.0, 0.0),
+                                              config, (0.5, 0.0, 0.79), boundaries)
+        return UsdPhysics.MassAPI(stage.GetPrimAtPath(handle.link_paths[3])).GetDiagonalInertiaAttr()
+
+    assert not link_inertia(1.0).HasAuthoredValue()
+    inertia = link_inertia(100.0).Get()
+    assert inertia[0] == pytest.approx(inertia[2])
+    assert inertia[0] > inertia[1] > 0.0

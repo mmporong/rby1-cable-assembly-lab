@@ -33,6 +33,7 @@ class PhysicalCableConfig:
     table_route: str = "hairpin"
     articulated: bool = False
     joint_armature: float = 0.0
+    inertia_scale: float = 1.0
     right_edge_run_m: float = 0.0
     table_top_z_m: float = 0.75
     prim_path: str = "/World/Cable"
@@ -314,6 +315,16 @@ def assert_view_paths(view: Any, expected_paths: Sequence[str]) -> None:
         raise RuntimeError(f"tensor rigid-body order mismatch: expected {expected}, got {actual}")
 
 
+def capsule_diagonal_inertia(config: PhysicalCableConfig) -> tuple[float, float, float]:
+    """Scaled principal inertia of one link treated as a Y-axis rod."""
+
+    mass = config.link_mass_kg
+    transverse = mass * (config.segment_length_m ** 2 / 12.0 + config.radius_m ** 2 / 4.0)
+    axial = 0.5 * mass * config.radius_m ** 2
+    scale = config.inertia_scale
+    return (transverse * scale, axial * scale, transverse * scale)
+
+
 def _quat_y_to(direction: np.ndarray) -> tuple[float, float, float, float]:
     """Quaternion WXYZ rotating local +Y onto direction."""
     y = np.asarray((0.0, 1.0, 0.0))
@@ -363,7 +374,10 @@ def author_physical_cable(
             body.AddOrientOp().Set(Gf.Quatf(w, Gf.Vec3f(x, y, z)))
             body_prim = body.GetPrim()
             UsdPhysics.RigidBodyAPI.Apply(body_prim)
-            UsdPhysics.MassAPI.Apply(body_prim).CreateMassAttr(config.link_mass_kg)
+            mass_api = UsdPhysics.MassAPI.Apply(body_prim)
+            mass_api.CreateMassAttr(config.link_mass_kg)
+            if config.inertia_scale != 1.0:
+                mass_api.CreateDiagonalInertiaAttr(Gf.Vec3f(*capsule_diagonal_inertia(config)))
             body_prim.AddAppliedSchema("PhysxContactReportAPI")
             body_prim.CreateAttribute("physxContactReport:threshold", Sdf.ValueTypeNames.Float).Set(0.0)
             body_prim.AddAppliedSchema("PhysxRigidBodyAPI")
