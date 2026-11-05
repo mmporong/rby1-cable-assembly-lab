@@ -32,6 +32,8 @@ class PhysicalCableConfig:
     table_length_m: float | None = None
     table_route: str = "hairpin"
     articulated: bool = False
+    joint_armature: float = 0.0
+    right_edge_run_m: float = 0.0
     table_top_z_m: float = 0.75
     prim_path: str = "/World/Cable"
     plug_prim_path: str = "/World/Plug"
@@ -271,11 +273,18 @@ def _right_edge_boundaries(
     segment = config.segment_length_m
     edge_y = table_min_y - config.radius_m - max(config.contact_offset_m, 0.001)
     run_links = max(1, math.ceil((anchor[1] - edge_y) / segment))
-    floor_links = config.link_count - run_links - vertical_links
+    # A run parallel to the edge adds tabletop friction against the hanging weight.
+    parallel_links = math.ceil(config.right_edge_run_m / segment)
+    floor_links = config.link_count - run_links - parallel_links - vertical_links
     if floor_links < math.ceil(0.30 / segment):
         raise ValueError("cable is too short to reach the right edge and rest on the floor")
+    exit_links = run_links if parallel_links == 0 else max(1, run_links // 2)
     points = [anchor.copy()]
-    for _ in range(run_links):
+    for _ in range(exit_links):
+        points.append(points[-1] + np.asarray((0.0, -segment, 0.0)))
+    for _ in range(parallel_links):
+        points.append(points[-1] + np.asarray((segment, 0.0, 0.0)))
+    for _ in range(run_links - exit_links):
         points.append(points[-1] + np.asarray((0.0, -segment, 0.0)))
     full_links = vertical_links - 1
     residual = vertical_drop - full_links * segment
@@ -388,6 +397,9 @@ def author_physical_cable(
             joint.CreateCollisionEnabledAttr(False)
             # Only the plug joint stays a maximal constraint: the plug is its own body.
             joint.CreateExcludeFromArticulationAttr(i == 0 or not config.articulated)
+            if config.joint_armature > 0.0:
+                joint.GetPrim().AddAppliedSchema("PhysxJointAPI")
+                joint.GetPrim().CreateAttribute("physxJoint:armature", Sdf.ValueTypeNames.Float).Set(config.joint_armature)
             filtered = UsdPhysics.FilteredPairsAPI.Apply(stage.GetPrimAtPath(body0))
             filtered.CreateFilteredPairsRel().AddTarget(body1)
         if config.articulated:

@@ -437,10 +437,10 @@ def test_existing_smoke_evidence_is_rejected_before_isaac_import(monkeypatch, tm
     assert report.read_text() == '{"passed":true}\n'
 
 
-def _right_edge_points(total_length_m=2.0):
+def _right_edge_points(total_length_m=2.0, right_edge_run_m=0.0):
     config = MODULE.PhysicalCableConfig(
         link_count=96, total_length_m=total_length_m, radius_m=0.004, total_mass_kg=0.06,
-        table_top_z_m=0.75, table_route="right_edge",
+        table_top_z_m=0.75, table_route="right_edge", right_edge_run_m=right_edge_run_m,
     )
     anchor = np.asarray((0.55, -0.264, 0.75 + config.radius_m + 0.0001))
     points = MODULE.tabletop_floor_boundaries(
@@ -502,3 +502,14 @@ def test_default_cable_stays_free_of_articulations():
     stage, handle = _authored_cable(articulated=False)
     assert all(_excluded_joints(stage, handle))
     assert not stage.GetPrimAtPath(handle.link_paths[0]).HasAPI(UsdPhysics.ArticulationRootAPI)
+
+
+def test_right_edge_parallel_run_lengthens_the_tabletop_part_and_still_leaves_right():
+    config, anchor, points = _right_edge_points(right_edge_run_m=0.45)
+    on_table = points[points[:, 2] > 0.75]
+    assert on_table[:, 0].max() - anchor[0] == pytest.approx(0.45, abs=config.segment_length_m)
+    assert on_table[:, 1].min() < -0.4095
+    assert on_table[:, 0].max() < 1.2845
+    assert points[-1, 2] == pytest.approx(config.radius_m)
+    _, _, straight = _right_edge_points()
+    assert len(on_table) > 2 * len(straight[straight[:, 2] > 0.75])
