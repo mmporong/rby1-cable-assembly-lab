@@ -1,0 +1,103 @@
+# 진행 기록
+
+계획은 [PLAN.md](PLAN.md)에 있다. 조각을 끝낼 때마다 이 문서를 갱신하고 커밋한다.
+
+## 지금 위치
+
+- 기준: 2026-11-05, `main` 852608c 위 문서 커밋
+- 현재 단계: S0 로컬 기반
+- 완료: S0-1
+- 다음 조각: S0-2 → S0-3 (둘 다 무료, 승인 불필요)
+- blocker: 없음. 과금 단계로 가려면 S1-1 콘솔 확인과 S2 경로 승인이 필요
+
+## 조각 상태
+
+| 조각 | 상태 | 비고 |
+|---|---|---|
+| S0-1 복제·CPU 환경 | 완료 | 11-05 |
+| S0-2 입력 고정·테스트 경로 | 대기 | 임시 폴더에서 148개 통과 확인, 저장소 반영 전 |
+| S0-3 실행 도구 저장소화 | 대기 | |
+| S1-1 잔액·만료일·과금 확인 | 일부 | 장비 상태만 확인, 잔액·과금은 콘솔 필요 |
+| S1-2 FAILURE 장비 처리 | 대기 | 사용자 결정 |
+| S2 런타임 확보 | 대기 | 사용자 승인 |
+| S3 장면 검증 M1 | 대기 | |
+| S4-1 파지 M2 | 대기 | |
+| S4-2 INSERT 진입 | 대기 | |
+| S4-3 삽입 성공 M3 | 대기 | |
+| S5 회수 순서 결정 | 대기 | M3 이후 |
+| S6 9개 case 평가 M4 | 대기 | |
+| S7 잔차 학습 | 선택 | S6 결과에 따라 |
+| S8 결과 정리 M5 | 대기 | |
+
+## 결정 대기
+
+| ID | 내용 | 권장 | 필요 시점 |
+|---|---|---|---|
+| D1 | S2 경로 선택과 과금 시작 승인 | A 1회 시도 → 실패 시 B | S2 시작 전 |
+| D2 | `rby1-oracle-crusoe-20261031a` 유지·삭제 | S2-A 결과를 본 뒤 결정 | S2-A 뒤 |
+| D3 | `factory-ops-scale-234` 유지·삭제 | 다른 프로젝트 장비라 이 작업에서는 건드리지 않음 | 콘솔 과금 확인 뒤 |
+| D4 | 순차 회수 구현 또는 계약 수정 | M3 뒤 판단 | S5 |
+
+## Brev 장부
+
+| 시각 | 출처 | 잔액 | 메모 |
+|---|---|---:|---|
+| 2026-10-31 14:49 UTC | 콘솔 기록 | $101.25 | 10월 표시 합계 $898.73 |
+| 2026-11-01 06:52 UTC | 콘솔 기록 | $84.63 | |
+| 2026-11-05 | 사용자 보고 | $55 | 콘솔 미대조 |
+
+장비 상태 (2026-11-05 `brev ls`, 조직 `mmporong-3ec75d-5yzu`):
+
+| 장비 | ID | 종류 | 상태 |
+|---|---|---|---|
+| `rby1-oracle-crusoe-20261031a` | `pyf1b9s0a` | `l40s-48gb.1x` | FAILURE, UNHEALTHY, shell NOT READY |
+| `factory-ops-scale-234` | `fy0i3jtz5` | `gpu-l40s-d.2gpu-64vcpu-384gb` | FAILURE, UNHEALTHY, shell NOT READY |
+
+미확인: 콘솔 잔액, 크레딧 만료일(메모상 10-24 기준 한 달), `FAILURE` 장비의 현재 과금, `pyf1b9s0a`의 원격 파일 상태. 노트북의 자동 정지 예약은 노트북과 함께 사라졌으므로 지금 켜져 있는 예약은 없는 것으로 다룬다.
+
+공개 저장소로 바꾸기 전에 이 절의 잔액과 장비 정보를 지운다.
+
+## 세션 재개 절차
+
+PowerShell:
+
+```powershell
+cd "$HOME\rby1-cable-assembly-lab"
+git status --short --branch
+git log -3 --oneline
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+S0-2 전에는 노트북 경로 때문에 141개 통과, 7개 실패가 정상이다. S0-2 뒤에는 `$env:RBY1_FROZEN_SOURCE_ROOT`를 지정해 148개를 확인한다.
+
+Brev는 WSL에서 조회한다.
+
+```powershell
+wsl.exe -d Ubuntu --exec bash -c '~/.local/bin/brev ls'
+```
+
+로그아웃 상태면 `wsl` 터미널에서 `brev login`을 실행한다. 조회는 자유롭지만 `start`, `stop`, `reset`, `delete`, `create`는 계획과 승인을 따른다.
+
+## 자료 위치
+
+| 자료 | 경로 |
+|---|---|
+| 작업본 | `$HOME\rby1-cable-assembly-lab` |
+| 실행 증거 k~t, 패킷, 게시 자료 | `E:\LaptopBackup_20261104\03_데이터셋_실험결과\rby1-cable-assembly-evidence-20261102` |
+| 노트북 미추적 자료 | `E:\LaptopBackup_20261104\03_데이터셋_실험결과\프로젝트_로컬파일\rby1-cable-assembly-lab` |
+| 고정 에셋 원본 | `E:\LaptopBackup_20261104\03_데이터셋_실험결과\프로젝트_로컬파일\rby1-assembly-lab\assets` |
+| 현재 런타임 패킷 | 위 실행 증거의 `tabletop-floor-20261102a\packet-v2` |
+| Isaac 설치 절차 | `rby1-assembly-lab@104721a`의 `docs/brev-run.md` |
+
+E: 드라이브의 자료는 유일 사본일 수 있으니 읽기 전용으로 쓴다.
+
+## 작업 기록
+
+### 2026-11-05 다른 노트북에서 이어받기
+
+- 복제: `$HOME\rby1-cable-assembly-lab`에 `core.autocrlf=false`, `core.eol=lf`로 복제. Windows 기본 설정의 CRLF 변환은 파일 SHA를 바꿔 패킷 검증을 깨뜨린다.
+- 커밋 대조: `main`은 852608c. 노트북 복원 기록에서도 이 저장소의 미반영 패치는 없었다. `packet-v2`의 소스·설정 16개가 작업본과 SHA 일치.
+- 테스트: Windows Python 3.11.15에서 141개 통과, 7개 실패. 실패 7개는 테스트에 박힌 `/opt/homedata/...` 경로 때문이었다. 임시 폴더에서 `rby1-assembly-lab@104721a`에 백업 `assets/`를 얹고 경로만 바꾸면 148개 통과.
+- 에셋: 고정 파일 4개의 SHA가 백업과 일치. 코드는 `src/rby1_assembly`, `configs/assets.json`, `configs/tasks/rj45-v1.json`, `configs/runtime.json`도 함께 요구하며 모두 `104721a`에 있다.
+- 로컬 환경: RTX 3060 12GB, 드라이버 610.62. Isaac Sim 4.5.0, Lab 2.1.1이라 대상 런타임 5.1.0, 2.3.0과 다르다. WSL에는 Brev CLI v0.6.335와 systemd가 있고 Python 3.11은 없다.
+- Brev: CLI 로그인 후 위 장비 상태 확인. Chrome 확장이 연결되지 않아 콘솔 잔액은 읽지 못했다. `pyf1b9s0a`는 11-02 마지막 기록과 같은 `FAILURE`다.
