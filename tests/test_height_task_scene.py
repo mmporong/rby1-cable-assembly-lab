@@ -1,5 +1,6 @@
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,7 +15,12 @@ import numpy as np
 
 
 REPO = Path(__file__).parents[1]
-SOURCE = Path("/opt/homedata/rby1-storage/immutable-inputs/rj45-evidence-104721a")
+SOURCE = Path(
+    os.environ.get(
+        "RBY1_FROZEN_SOURCE_ROOT",
+        "/opt/homedata/rby1-storage/immutable-inputs/rj45-evidence-104721a",
+    )
+)
 
 
 def frozen_task():

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -20,7 +21,12 @@ from rby1_cable_assembly.scene import build_scene, load_scene_config, select_cas
 
 
 REPO = Path(__file__).resolve().parents[1]
-SOURCE = Path("/opt/homedata/rby1-storage/immutable-inputs/rj45-evidence-104721a")
+SOURCE = Path(
+    os.environ.get(
+        "RBY1_FROZEN_SOURCE_ROOT",
+        "/opt/homedata/rby1-storage/immutable-inputs/rj45-evidence-104721a",
+    )
+)
 SCENE_CONFIG = REPO / "configs/scene.json"
 
 

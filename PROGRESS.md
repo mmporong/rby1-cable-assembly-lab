@@ -5,18 +5,18 @@
 ## 지금 위치
 
 - 기준: 2026-11-05, `main` 852608c 위 문서 커밋
-- 현재 단계: S0 로컬 기반
-- 완료: S0-1
-- 다음 조각: S0-2 → S0-3 (둘 다 무료, 승인 불필요)
-- blocker: 없음. 과금 단계로 가려면 S1-1 콘솔 확인과 S2 경로 승인이 필요
+- 현재 단계: S2 런타임 확보 (사용자가 11-05에 S4까지 진행 승인)
+- 완료: S0-1, S0-2, S0-3
+- 다음 조각: S2-A → 실패 시 S2-B
+- blocker: 없음. 콘솔 잔액은 Chrome 미연결로 못 읽어 추정 장부로 관리
 
 ## 조각 상태
 
 | 조각 | 상태 | 비고 |
 |---|---|---|
 | S0-1 복제·CPU 환경 | 완료 | 11-05 |
-| S0-2 입력 고정·테스트 경로 | 대기 | 임시 폴더에서 148개 통과 확인, 저장소 반영 전 |
-| S0-3 실행 도구 저장소화 | 대기 | |
+| S0-2 입력 고정·테스트 경로 | 완료 | 11-05, `$HOMEby1-frozen-104721a` |
+| S0-3 실행 도구 저장소화 | 완료 | 11-05, `tools/brev/`, 테스트 159개 |
 | S1-1 잔액·만료일·과금 확인 | 일부 | 장비 상태만 확인, 잔액·과금은 콘솔 필요 |
 | S1-2 FAILURE 장비 처리 | 대기 | 사용자 결정 |
 | S2 런타임 확보 | 대기 | 사용자 승인 |
@@ -68,7 +68,7 @@ git log -3 --oneline
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-S0-2 전에는 노트북 경로 때문에 141개 통과, 7개 실패가 정상이다. S0-2 뒤에는 `$env:RBY1_FROZEN_SOURCE_ROOT`를 지정해 148개를 확인한다.
+`RBY1_FROZEN_SOURCE_ROOT`가 없으면 노트북 경로를 찾다가 7개가 실패한다. 재개 때는 위 명령 전에 `$env:RBY1_FROZEN_SOURCE_ROOT="$HOMEby1-frozen-104721a"`를 지정한다. 기대값은 159개 통과다.
 
 Brev는 WSL에서 조회한다.
 
@@ -86,7 +86,9 @@ wsl.exe -d Ubuntu --exec bash -c '~/.local/bin/brev ls'
 | 실행 증거 k~t, 패킷, 게시 자료 | `E:\LaptopBackup_20261104\03_데이터셋_실험결과\rby1-cable-assembly-evidence-20261102` |
 | 노트북 미추적 자료 | `E:\LaptopBackup_20261104\03_데이터셋_실험결과\프로젝트_로컬파일\rby1-cable-assembly-lab` |
 | 고정 에셋 원본 | `E:\LaptopBackup_20261104\03_데이터셋_실험결과\프로젝트_로컬파일\rby1-assembly-lab\assets` |
-| 현재 런타임 패킷 | 위 실행 증거의 `tabletop-floor-20261102a\packet-v2` |
+| 고정 입력 root | `$HOMEby1-frozen-104721a` (`rby1-assembly-lab@104721a` + 백업 `assets/`) |
+| 실행 도구 | `tools/brev/` (`guard.py`, `packet.py`, `remote.py`는 WSL에서 실행) |
+| 이전 패킷 | 위 실행 증거의 `tabletop-floor-20261102a\packet-v2`. 새 실행은 `packet.py`로 만든다 |
 | Isaac 설치 절차 | `rby1-assembly-lab@104721a`의 `docs/brev-run.md` |
 
 E: 드라이브의 자료는 유일 사본일 수 있으니 읽기 전용으로 쓴다.
@@ -101,3 +103,10 @@ E: 드라이브의 자료는 유일 사본일 수 있으니 읽기 전용으로 
 - 에셋: 고정 파일 4개의 SHA가 백업과 일치. 코드는 `src/rby1_assembly`, `configs/assets.json`, `configs/tasks/rj45-v1.json`, `configs/runtime.json`도 함께 요구하며 모두 `104721a`에 있다.
 - 로컬 환경: RTX 3060 12GB, 드라이버 610.62. Isaac Sim 4.5.0, Lab 2.1.1이라 대상 런타임 5.1.0, 2.3.0과 다르다. WSL에는 Brev CLI v0.6.335와 systemd가 있고 Python 3.11은 없다.
 - Brev: CLI 로그인 후 위 장비 상태 확인. Chrome 확장이 연결되지 않아 콘솔 잔액은 읽지 못했다. `pyf1b9s0a`는 11-02 마지막 기록과 같은 `FAILURE`다.
+
+### 2026-11-05 S0 완료
+
+- S0-2: 고정 입력 root를 만들고 테스트 경로를 `RBY1_FROZEN_SOURCE_ROOT`로 교체. 148개 통과.
+- S0-3: 일회용 스크립트를 `tools/brev/`로 정리. 기존 업로더의 파일 수 18개 고정과 `/home/lim` 경로를 없앴다. 테스트 11개 추가, 합계 159개 통과.
+- 정지 예약 통합 시험: WSL 실제 systemd 타이머가 가짜 `brev`에 대해 `ls → stop -- 이름 → ls` 순서로 호출하고 `STOPPED`를 확인했다. 같은 유닛 중복 예약은 거부됐다.
+- 예산 문서(`rby1-assembly-lab` `docs/brev-run.md`)에 크레딧 사용 기간이 2026-11-25 이전으로 적혀 있다. 실제 만료일은 콘솔 미확인.
