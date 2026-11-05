@@ -57,6 +57,26 @@ def _segment_distance(first_start, first_end, second_start, second_end):
     return float(np.linalg.norm(offset + first_fraction * first - second_fraction * second))
 
 
+def test_table_length_moves_cable_from_the_floor_onto_the_table():
+    config = MODULE.PhysicalCableConfig(link_count=96, total_length_m=2.0, radius_m=0.004, total_mass_kg=0.06,
+                                 table_length_m=0.85, table_top_z_m=0.75)
+    default = MODULE.PhysicalCableConfig(link_count=96, total_length_m=2.0, radius_m=0.004, total_mass_kg=0.06,
+                                  table_top_z_m=0.75)
+    arguments = dict(table_bounds_min=(0.45, -0.41, 0.0), table_bounds_max=(1.28, 0.41, 0.75))
+    anchor = (0.55, -0.257, 0.754)
+    longer = MODULE.tabletop_floor_boundaries(anchor, (0, -1, 0), config, **arguments)
+    shorter = MODULE.tabletop_floor_boundaries(anchor, (0, -1, 0), default, **arguments)
+    on_table = lambda points: int(np.sum(points[:, 2] > 0.75))
+    assert on_table(longer) > on_table(shorter)
+
+
+@pytest.mark.parametrize("field,value", [("static_friction", -0.1), ("linear_damping", -1.0),
+                                         ("angular_damping", float("nan")), ("table_length_m", 2.0)])
+def test_cable_rejects_invalid_contact_and_staging_values(field, value):
+    with pytest.raises(ValueError):
+        MODULE.PhysicalCableConfig(link_count=96, total_length_m=2.0, radius_m=0.004, total_mass_kg=0.06, **{field: value})
+
+
 def test_physical_contract_has_exact_mass_geometry_and_joint_counts():
     config = MODULE.PhysicalCableConfig()
     assert config.link_count == 24

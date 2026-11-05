@@ -27,6 +27,9 @@ class PhysicalCableConfig:
     restitution: float = 0.0
     solver_position_iterations: int = 24
     solver_velocity_iterations: int = 4
+    linear_damping: float = 0.0
+    angular_damping: float = 0.0
+    table_length_m: float | None = None
     table_top_z_m: float = 0.75
     prim_path: str = "/World/Cable"
     plug_prim_path: str = "/World/Plug"
@@ -37,6 +40,13 @@ class PhysicalCableConfig:
         values = (self.total_length_m, self.radius_m, self.total_mass_kg, self.contact_offset_m)
         if not all(math.isfinite(v) and v > 0 for v in values):
             raise ValueError("cable dimensions, mass and contact offset must be positive and finite")
+        optional = (self.static_friction, self.dynamic_friction, self.linear_damping, self.angular_damping)
+        if not all(math.isfinite(v) and v >= 0 for v in optional):
+            raise ValueError("cable friction and damping must be non-negative and finite")
+        if self.table_length_m is not None and not (
+            math.isfinite(self.table_length_m) and 0 < self.table_length_m < self.total_length_m
+        ):
+            raise ValueError("cable table length must lie inside the total cable length")
         if self.segment_length_m <= 2 * self.radius_m:
             raise ValueError("capsule segment is too short for its radius")
         if not self.prim_path.startswith("/") or not self.plug_prim_path.startswith("/"):
@@ -147,7 +157,9 @@ def tabletop_floor_boundaries(
     vertical_drop = anchor[2] - floor_contact_z
     vertical_links = max(1, math.ceil(vertical_drop / segment))
     minimum_floor_links = math.ceil(0.30 / segment)
-    desired_table_links = round(min(0.80, config.total_length_m * 0.40) / segment)
+    table_length_m = (min(0.80, config.total_length_m * 0.40)
+                      if config.table_length_m is None else config.table_length_m)
+    desired_table_links = round(table_length_m / segment)
     maximum_table_links = config.link_count - vertical_links - minimum_floor_links
     table_links = min(desired_table_links, maximum_table_links)
     if table_links < 12:
@@ -265,6 +277,8 @@ def author_physical_cable(
             body_prim.CreateAttribute("physxContactReport:threshold", Sdf.ValueTypeNames.Float).Set(0.0)
             body_prim.AddAppliedSchema("PhysxRigidBodyAPI")
             body_prim.CreateAttribute("physxRigidBody:sleepThreshold", Sdf.ValueTypeNames.Float).Set(0.0)
+            body_prim.CreateAttribute("physxRigidBody:linearDamping", Sdf.ValueTypeNames.Float).Set(config.linear_damping)
+            body_prim.CreateAttribute("physxRigidBody:angularDamping", Sdf.ValueTypeNames.Float).Set(config.angular_damping)
             body_prim.CreateAttribute("physxRigidBody:solverPositionIterationCount", Sdf.ValueTypeNames.UInt).Set(config.solver_position_iterations)
             body_prim.CreateAttribute("physxRigidBody:solverVelocityIterationCount", Sdf.ValueTypeNames.UInt).Set(config.solver_velocity_iterations)
             capsule = UsdGeom.Capsule.Define(stage, f"{path}/Collider")
@@ -316,6 +330,9 @@ class PhysicalCableHandle:
                 "joint_paths": self.joint_paths, "adjacent_collision": False, "nonadjacent_collision": True,
                 "robot_and_table_collision": True,
                 "joint_drive": None, "joint_limits": None, "capsule_axis": "Y",
+                "damping": {"linear": self.config.linear_damping,
+                            "angular": self.config.angular_damping},
+                "table_length_m": self.config.table_length_m,
                 "material": {"static_friction": self.config.static_friction,
                              "dynamic_friction": self.config.dynamic_friction,
                              "restitution": self.config.restitution},

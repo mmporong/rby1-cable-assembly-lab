@@ -50,6 +50,19 @@ def copy_sources(packet: Path) -> None:
         (packet / name).write_bytes((TOOLS / name).read_bytes())
 
 
+def apply_task_override(packet: Path, override: dict) -> None:
+    """Change only this packet's copy; the repository config stays the baseline."""
+
+    path = packet / "configs/task.json"
+    task = json.loads(path.read_text(encoding="utf-8"))
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(task.get(key), dict):
+            task[key].update(value)
+        else:
+            task[key] = value
+    path.write_text(json.dumps(task, indent=2) + "\n", encoding="utf-8")
+
+
 def listing(packet: Path) -> list[str]:
     return sorted(p.relative_to(packet).as_posix() for p in packet.rglob("*") if p.is_file())
 
@@ -77,6 +90,9 @@ def build(args: argparse.Namespace) -> dict[str, object]:
         raise SystemExit("src, configs, or tools have uncommitted changes")
     packet.mkdir(parents=True)
     copy_sources(packet)
+    override = json.loads(args.task_override) if args.task_override else None
+    if override:
+        apply_task_override(packet, override)
     spec = {
         "run_id": args.run_id,
         "mode": args.mode,
@@ -96,6 +112,7 @@ def build(args: argparse.Namespace) -> dict[str, object]:
         "video_resolution": args.video_resolution,
         "video_fps": args.video_fps,
         "cable_mode": args.cable_mode,
+        "task_override": override,
         "repo_commit": commit,
         "packet_sha256": {name: sha256(packet / name) for name in listing(packet)},
     }
@@ -130,6 +147,7 @@ def parser() -> argparse.ArgumentParser:
     root.add_argument("--video-resolution", default="1920x1080")
     root.add_argument("--video-fps", type=int, default=30)
     root.add_argument("--cable-mode", choices=("physical", "none"), default="physical")
+    root.add_argument("--task-override", help="JSON merged into this packet's configs/task.json")
     root.add_argument("--allow-dirty", action="store_true")
     root.add_argument("--evidence-root", type=Path, default=REPO / ".omx" / "evidence")
     return root

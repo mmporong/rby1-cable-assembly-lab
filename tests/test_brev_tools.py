@@ -52,6 +52,18 @@ def test_packet_pins_every_file_and_archive_matches(tmp_path):
     assert hashlib.sha256(launch).hexdigest() == meta["launch_sha256"]
 
 
+def test_task_override_changes_only_the_packet_copy(tmp_path):
+    run_dir, _ = build_packet(tmp_path, "--task-override", '{"cable_model": {"static_friction": 1.0}}')
+    task = json.loads((run_dir / "packet/configs/task.json").read_text(encoding="utf-8"))
+    original = json.loads((TOOLS.parents[1] / "configs/task.json").read_text(encoding="utf-8"))
+    assert task["cable_model"]["static_friction"] == 1.0
+    assert task["cable_model"]["link_count"] == original["cable_model"]["link_count"]
+    assert "static_friction" not in original["cable_model"]
+    spec = json.loads((run_dir / "packet/launch.json").read_text(encoding="utf-8"))
+    assert spec["task_override"] == {"cable_model": {"static_friction": 1.0}}
+    assert hashlib.sha256((run_dir / "packet/configs/task.json").read_bytes()).hexdigest() == spec["packet_sha256"]["configs/task.json"]
+
+
 def test_packet_refuses_to_reuse_a_run_directory(tmp_path):
     build_packet(tmp_path)
     with pytest.raises(SystemExit):

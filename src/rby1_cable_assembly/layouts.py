@@ -96,7 +96,10 @@ def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
     if sum(counts.values()) != total:
         raise ValueError("split counts must cover every height combination exactly once")
     cable = data["cable_model"]
-    _keys(cable, {"link_count", "total_length_m", "radius_m", "total_mass_kg"}, "cable_model")
+    optional_cable_keys = {"static_friction", "dynamic_friction", "linear_damping",
+                           "angular_damping", "table_length_m"}
+    _keys({key: value for key, value in cable.items() if key not in optional_cable_keys},
+          {"link_count", "total_length_m", "radius_m", "total_mass_kg"}, "cable_model")
     if isinstance(cable["link_count"], bool) or not isinstance(cable["link_count"], int):
         raise ValueError("link_count must be an integer")
     for key in ("total_length_m", "radius_m", "total_mass_kg"):
