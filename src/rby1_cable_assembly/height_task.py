@@ -22,7 +22,8 @@ CONTROLLED_JOINT_ORDER = (
 
 
 CONNECTOR_EVALUATION_KEYS = ("assembled_depth_m", "max_depth_m", "max_lateral_error_m")
-CONNECTOR_CONTROLLER_KEYS = ("left_gripper_grasp_magnitude_m", "right_gripper_grasp_magnitude_m")
+CONNECTOR_CONTROLLER_KEYS = ("left_gripper_grasp_magnitude_m", "right_gripper_grasp_magnitude_m",
+                             "insert_timeout_s")
 
 
 @dataclass(frozen=True)
