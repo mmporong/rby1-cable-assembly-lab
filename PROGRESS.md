@@ -4,13 +4,13 @@
 
 ## 지금 위치
 
-- 기준: 2026-11-05 17:10 UTC, `main`
-- 현재 단계: S6 완료, GPU 재현과 영상 확인 중
+- 기준: 2026-11-05 17:40 UTC, `main`
+- 현재 단계: S6 완료. 결정 대기 D4, D2, D3와 push
 - 완료: S0, S2-B, S3 (M1), S4 (M2, M3), S6 (M4), DT형 커넥터 전환
 - M4 결과: SHA `eddf55c`로 9개 case 모두 `valid=true`, `success=true`. 평가식, 기준값, PhysX 보고 속도 입력은 고정 소스 그대로다
 - 고정 설정: `configs/dt_tabletop_override.json` + `configs/dt_case_postures.json`, 케이블 먼 쪽 경로, 위치 반복 128, velocity iteration 0
 - 재현: `packet.py --task-override @configs/dt_tabletop_override.json --case-postures configs/dt_case_postures.json --case-id <id> --split <split> --device cpu`
-- 장비: `rby1-cable-20261105a` (`150ara8yf`). 세션을 끝낼 때 반드시 STOPPED 확인
+- 장비: `rby1-cable-20261105a` (`150ara8yf`) 정지. `timeout 240 brev start 150ara8yf < /dev/null`로 다시 켠다
 
 ## 조각 상태
 
@@ -49,6 +49,7 @@
 | 2026-11-01 06:52 UTC | 콘솔 기록 | $84.63 | |
 | 2026-11-05 | 사용자 보고 | $55 | 콘솔 미대조 |
 | 2026-11-05 07:05 UTC | 추정 | 약 $52.7 | $55에서 가동 1시간 17분 × $1.77 차감. 청구액 아님 |
+| 2026-11-05 17:40 UTC | 추정 | 약 $39.8 | 가동 8시간 36분 × $1.77 = 약 $15.2 차감. 12:22~14:12 시작 시도 구간의 실제 가동 여부는 미확인, 켜졌다면 최대 약 $2.7 추가 |
 | 2026-11-05 08:56 UTC | 추정 | 약 $49.4 | 가동 3시간 8분 기준. 청구액 아님 |
 
 장비 상태 (2026-11-05 `brev ls`, 조직 `mmporong-3ec75d-5yzu`):
@@ -270,3 +271,8 @@ D5(포즈 차분 입력)는 되돌렸다. `stability_source.py`의 포즈 차분
 - `a4d90588`은 3,600 step 한도까지 23 step 남았다. 시간 여유가 가장 적다.
 - 위치 반복 24인 `h1`은 깊이 18.30mm에 도달했지만 3,600 step 시간 초과로 끝났다(종료 시 소켓 PhysX 각속도 0.067rad/s). 이 case에서는 velocity 0일 때 반복 64 이상에서 성공했다.
 - 첫 eval(`450dea3`)은 포즈 차분 조건에서 이미 실행됐다. 수정 근거는 train case 분석이고 eval 결과로 고친 것은 없다.
+
+- GPU 재현: `x2-video-20261105` (`904e799d`, `eddf55c`)가 GPU에서 2,624 step `success=true`, 깊이 18.29mm, 금지 접촉 0N이다. CPU `y1`은 2,648 step이다. 9개 전부를 GPU로 재실행하지는 않았다.
+- 영상: `.omx/evidence/x2-video-20261105/results/height/video/rollout.mp4`
+- 오른쪽 직선 경로 재시험: velocity 0에서 `e4`(반복 24), `z1`(128), `z2`(64) 모두 파지 전에 플러그가 작업대 밖으로 끌려 떨어졌다. velocity 4의 `k1`, `r1`, `r4` 성공은 수렴된 결과로 보지 않는다. 오른쪽 경로에는 케이블 고정구나 탁상 구간 추가가 필요하다.
+- 실패한 실험 옵션(`articulated`, `joint_armature`, `right_edge_run_m`, `inertia_scale`, `gravity_enabled`, `plug_joint`, `scene_physx`)은 기본값에서 동작을 바꾸지 않는다. 정리 여부는 다음에 판단한다.
