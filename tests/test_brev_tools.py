@@ -77,6 +77,44 @@ def test_runtime_budget_leaves_an_exit_margin_and_rejects_short_windows():
         runner.runtime_budget(spec, now)
 
 
+def sleeper():
+    return [sys.executable, "-c", "import time; time.sleep(60)"]
+
+
+def test_supervise_ends_a_child_that_hangs_after_writing_results(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "ROOT", tmp_path)
+    report = tmp_path / "report.json"
+    report.write_text("{}", encoding="utf-8")
+    with (tmp_path / "log").open("w") as log:
+        code, ended = runner.supervise(sleeper(), None, 30, [report], log, poll_s=0.05, close_grace_s=0.1)
+    assert (code, ended) == (0, True)
+
+
+def test_supervise_does_not_end_a_child_while_results_are_still_changing(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "ROOT", tmp_path)
+    report = tmp_path / "report.json"
+    report.write_text("{}", encoding="utf-8")
+    with (tmp_path / "log").open("w") as log:
+        code, ended = runner.supervise(sleeper(), None, 0.3, [report], log, poll_s=0.05, close_grace_s=30)
+    assert (code, ended) == (runner.TIMEOUT_EXIT_CODE, False)
+
+
+def test_supervise_reports_failure_when_only_the_failure_marker_exists(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "ROOT", tmp_path)
+    failure = tmp_path / "failure.json"
+    failure.write_text("{}", encoding="utf-8")
+    with (tmp_path / "log").open("w") as log:
+        code, ended = runner.supervise(sleeper(), None, 30, [failure], log, poll_s=0.05, close_grace_s=0.1)
+    assert (code, ended) == (1, True)
+
+
+def test_supervise_returns_the_child_exit_code(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "ROOT", tmp_path)
+    with (tmp_path / "log").open("w") as log:
+        result = runner.supervise([sys.executable, "-c", "raise SystemExit(7)"], None, 30, [], log, poll_s=0.05)
+    assert result == (7, False)
+
+
 def test_height_command_omits_video_flags_when_recording_is_off(tmp_path):
     run_dir, _ = build_packet(tmp_path, "--no-video")
     spec = json.loads((run_dir / "packet/launch.json").read_text(encoding="utf-8"))

@@ -5,12 +5,16 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
+import time
 import traceback
 
 ROOT = Path(__file__).resolve().parent
 EXIT_MARGIN_S = 75
 MIN_RUNTIME_S = 120
+CLOSE_GRACE_S = 45
+TIMEOUT_EXIT_CODE = 124
 
 
 def write(name, value):
@@ -67,6 +71,48 @@ def smoke_command(spec):
             "--deadline-utc", spec["deadline_utc"], "--device", "cuda:0"]
 
 
+def terminate_group(process):
+    if hasattr(os, "killpg"):
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+            process.wait(timeout=10)
+            return
+        except (ProcessLookupError, subprocess.TimeoutExpired):
+            pass
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            return
+    else:
+        process.kill()
+    process.wait(timeout=20)
+
+
+def supervise(command, env, seconds, markers, log, poll_s=2.0, close_grace_s=CLOSE_GRACE_S):
+    """Wait for the child, ending it if Kit hangs after its results were written.
+
+    simulation_app.close() can stall indefinitely on this runtime, and each
+    stalled minute is billed. A marker that stopped changing means the run has
+    already recorded its outcome, so ending the process loses nothing.
+    """
+
+    process = subprocess.Popen(command, env=env, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                               start_new_session=True)
+    started = time.monotonic()
+    while True:
+        code = process.poll()
+        if code is not None:
+            return code, False
+        if time.monotonic() - started > seconds:
+            terminate_group(process)
+            return TIMEOUT_EXIT_CODE, False
+        written = [path for path in markers if path.exists()]
+        if written and all(time.time() - path.stat().st_mtime > close_grace_s for path in written):
+            terminate_group(process)
+            return 0 if any(path.name == "report.json" for path in written) else 1, True
+        time.sleep(poll_s)
+
+
 def jsonl(path):
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
@@ -117,13 +163,14 @@ def main():
         height = spec["mode"] == "height"
         command = height_command(spec) if height else smoke_command(spec)
         name = spec["mode"]
+        output = ROOT / name
         with (ROOT / f"{name}.log").open("x") as log:
-            result = subprocess.run(
-                ["/usr/bin/timeout", "--signal=TERM", "--kill-after=20s", f"{seconds}s", *command],
-                env=environment(spec), cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+            code, ended_after_results = supervise(
+                command, environment(spec), seconds,
+                [output / "report.json", output / "failure.json"], log,
             )
-        write(f"{name}-exit.json", {"exit_code": result.returncode})
-        assert result.returncode == 0, f"runtime exit {result.returncode}"
+        write(f"{name}-exit.json", {"exit_code": code, "ended_after_results": ended_after_results})
+        assert code == 0, f"runtime exit {code}"
         details = summarize_height() if height else summarize_smoke()
         write("final.json", {"status": "completed", "mode": name, "scope": "single_bounded_run",
                              "new_training": False, **details})
