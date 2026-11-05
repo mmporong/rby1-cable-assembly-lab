@@ -194,12 +194,16 @@ def tabletop_floor_boundaries(
     for direction in directions:
         points.append(points[-1] + segment * np.asarray(direction))
 
-    # Share the exact height change across whole links.  Any residual chord
-    # length moves farther from the desk instead of entering its collider.
-    dz = vertical_drop / vertical_links
-    outward = math.sqrt(max(segment * segment - dz * dz, 0.0))
-    for _ in range(vertical_links):
-        points.append(points[-1] + np.asarray((0.0, -outward, -dz)))
+    # A plumb column is the equilibrium of a hanging chain.  A slanted one starts
+    # to collapse at once, and that falling mass whips the tabletop slack over
+    # the edge however high the friction is.  Only the last link takes the
+    # remainder of the height, which puts it on the floor without entering it.
+    full_links = vertical_links - 1
+    residual = vertical_drop - full_links * segment
+    for _ in range(full_links):
+        points.append(points[-1] + np.asarray((0.0, 0.0, -segment)))
+    outward = math.sqrt(max(segment * segment - residual * residual, 0.0))
+    points.append(points[-1] + np.asarray((0.0, -outward, -residual)))
 
     while len(points) < config.link_count + 1:
         points.append(points[-1] + np.asarray((0.0, -segment, 0.0)))
