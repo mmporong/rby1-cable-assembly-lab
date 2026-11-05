@@ -220,6 +220,11 @@ def apply_case_overrides(cfg: Any, validated_task: dict[str, Any], overrides: di
         if velocity_iterations is not None:
             cfg.plug.spawn.rigid_props.solver_velocity_iteration_count = int(velocity_iterations)
             cfg.socket.spawn.rigid_props.solver_velocity_iteration_count = int(velocity_iterations)
+        scene_velocity_limit = connector.get("scene_max_velocity_iterations")
+        if scene_velocity_limit is not None:
+            if not hasattr(cfg.sim.physx, "max_velocity_iteration_count"):
+                raise ValueError("this Isaac Lab has no scene velocity iteration limit")
+            cfg.sim.physx.max_velocity_iteration_count = int(scene_velocity_limit)
         for key, value in connector["evaluation"].items():
             setattr(cfg, key, float(value))
         for key, value in connector["controller"].items():

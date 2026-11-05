@@ -146,6 +146,29 @@ def test_connector_replaces_assets_frames_and_only_listed_evaluation_limits():
         validate_allowlisted_diff(before, task)
 
 
+def connector_runtime_cfg(task, physx):
+    return SimpleNamespace(rj45_task=task, sim=SimpleNamespace(physx=physx),
+                           plug=SimpleNamespace(init_state=SimpleNamespace(), spawn=SimpleNamespace()),
+                           socket=SimpleNamespace(init_state=SimpleNamespace(), spawn=SimpleNamespace()))
+
+
+def test_connector_may_limit_scene_velocity_iterations():
+    case = select_height_case(REPO / "configs/task.json", case_id="height-d21d92c7e9b84f96")
+    limited = replace(case, connector={**dt_connector(), "scene_max_velocity_iterations": 1})
+    task = frozen_task()
+    physx = SimpleNamespace(max_velocity_iteration_count=255)
+    apply_case_overrides(connector_runtime_cfg(task, physx), task, derive_case_overrides(limited, task))
+    assert physx.max_velocity_iteration_count == 1
+
+
+def test_scene_velocity_limit_refuses_a_physx_config_without_the_field():
+    case = select_height_case(REPO / "configs/task.json", case_id="height-d21d92c7e9b84f96")
+    limited = replace(case, connector={**dt_connector(), "scene_max_velocity_iterations": 1})
+    task = frozen_task()
+    with pytest.raises(ValueError, match="no scene velocity iteration limit"):
+        apply_case_overrides(connector_runtime_cfg(task, SimpleNamespace()), task, derive_case_overrides(limited, task))
+
+
 def test_connector_collider_clearance_matches_the_design():
     plug = Usd.Stage.Open(str(REPO / "configs/connector_dt_plug.usda"))
     socket = Usd.Stage.Open(str(REPO / "configs/connector_dt_socket.usda"))
