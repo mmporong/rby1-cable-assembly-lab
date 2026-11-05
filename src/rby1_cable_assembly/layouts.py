@@ -103,7 +103,7 @@ def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError(f"unknown height_ik keys: {sorted(unknown_tuning)}")
     cable = data["cable_model"]
     optional_cable_keys = {"static_friction", "dynamic_friction", "linear_damping",
-                           "angular_damping", "table_length_m", "table_route",
+                           "angular_damping", "table_length_m", "table_route", "articulated",
                            "solver_position_iterations",
                            "solver_velocity_iterations"}
     _keys({key: value for key, value in cable.items() if key not in optional_cable_keys},

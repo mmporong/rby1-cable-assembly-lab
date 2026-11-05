@@ -991,6 +991,10 @@ def make_physical_cable_baseline_env_type(base_cls: type, task: dict[str, Any]) 
                 plug_transform[3:], self._cable_reset_plug_quaternion_xyzw, atol=1e-6, rtol=0
             ):
                 raise RuntimeError("nominal cable reset does not support plug orientation variation")
+            if self._physical_cable.config.articulated:
+                # Links stay at their authored pose; a rigid-body view cannot write them.
+                self._cable_reset_count += 1
+                return
             transforms = self._cable_reset_transforms.clone()
             transforms[:, :3] += plug_transform[:3] - self._cable_authored_plug_position
             write_link_reset_state(
@@ -1030,7 +1034,8 @@ def make_physical_cable_baseline_env_type(base_cls: type, task: dict[str, Any]) 
         def physical_cable_report(self) -> dict[str, Any]:
             return {**self._physical_cable.describe(), "condition": CONDITION,
                     "authored_before_first_reset": self._cable_authored_before_first_reset,
-                    "episode_reset_supported": True, "reset_count": self._cable_reset_count,
+                    "episode_reset_supported": not self._physical_cable.config.articulated,
+                    "reset_count": self._cable_reset_count,
                     "floor_contact_filter_paths": self._cable_ground_colliders,
                     "terminal_measurement": self._terminal_cable_measurement}
 

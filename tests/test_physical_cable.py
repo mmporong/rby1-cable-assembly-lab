@@ -463,3 +463,42 @@ def test_right_edge_route_leaves_straight_along_the_plug_axis_and_rests_on_the_f
 def test_right_edge_route_refuses_a_cable_that_cannot_reach_the_floor():
     with pytest.raises(ValueError, match="too short"):
         _right_edge_points(total_length_m=0.9)
+
+
+def _authored_cable(articulated):
+    from pxr import Usd, UsdGeom, UsdPhysics
+
+    stage = Usd.Stage.CreateInMemory()
+    plug = UsdGeom.Xform.Define(stage, "/World/Plug").GetPrim()
+    UsdPhysics.RigidBodyAPI.Apply(plug)
+    config = MODULE.PhysicalCableConfig(table_top_z_m=-10.0, articulated=articulated)
+    boundaries = MODULE.straight_boundaries((0.5, 0.0, 0.79), (1.0, 0.0, 0.0), config)
+    handle = MODULE.author_physical_cable(stage, config.plug_prim_path, boundaries[0], (1.0, 0.0, 0.0),
+                                          config, (0.5, 0.0, 0.79), boundaries)
+    return stage, handle
+
+
+def _excluded_joints(stage, handle):
+    from pxr import UsdPhysics
+
+    return [UsdPhysics.Joint(stage.GetPrimAtPath(path)).GetExcludeFromArticulationAttr().Get()
+            for path in handle.joint_paths]
+
+
+def test_articulated_cable_keeps_only_the_plug_joint_maximal():
+    from pxr import UsdPhysics
+
+    stage, handle = _authored_cable(articulated=True)
+    assert _excluded_joints(stage, handle) == [True] + [False] * (len(handle.joint_paths) - 1)
+    root = stage.GetPrimAtPath(handle.link_paths[0])
+    assert root.HasAPI(UsdPhysics.ArticulationRootAPI)
+    assert root.GetAttribute("physxArticulation:enabledSelfCollisions").Get() is True
+    assert not stage.GetPrimAtPath(handle.link_paths[1]).HasAPI(UsdPhysics.ArticulationRootAPI)
+
+
+def test_default_cable_stays_free_of_articulations():
+    from pxr import UsdPhysics
+
+    stage, handle = _authored_cable(articulated=False)
+    assert all(_excluded_joints(stage, handle))
+    assert not stage.GetPrimAtPath(handle.link_paths[0]).HasAPI(UsdPhysics.ArticulationRootAPI)

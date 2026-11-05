@@ -31,6 +31,7 @@ class PhysicalCableConfig:
     angular_damping: float = 0.0
     table_length_m: float | None = None
     table_route: str = "hairpin"
+    articulated: bool = False
     table_top_z_m: float = 0.75
     prim_path: str = "/World/Cable"
     plug_prim_path: str = "/World/Plug"
@@ -385,10 +386,29 @@ def author_physical_cable(
             joint.CreateLocalPos0Attr(Gf.Vec3f(*local0))
             joint.CreateLocalPos1Attr(Gf.Vec3f(0.0, -half, 0.0))
             joint.CreateCollisionEnabledAttr(False)
-            joint.CreateExcludeFromArticulationAttr(True)
+            # Only the plug joint stays a maximal constraint: the plug is its own body.
+            joint.CreateExcludeFromArticulationAttr(i == 0 or not config.articulated)
             filtered = UsdPhysics.FilteredPairsAPI.Apply(stage.GetPrimAtPath(body0))
             filtered.CreateFilteredPairsRel().AddTarget(body1)
+        if config.articulated:
+            _make_links_an_articulation(stage.GetPrimAtPath(link_paths[0]), config)
     return PhysicalCableHandle(stage, config, plug_path, link_paths, joint_paths, points, plug_local_anchor)
+
+
+def _make_links_an_articulation(root_link: Any, config: PhysicalCableConfig) -> None:
+    """Solve the link chain in reduced coordinates instead of per-joint iterations."""
+
+    from pxr import Sdf, UsdPhysics
+
+    UsdPhysics.ArticulationRootAPI.Apply(root_link)
+    root_link.AddAppliedSchema("PhysxArticulationAPI")
+    root_link.CreateAttribute("physxArticulation:enabledSelfCollisions", Sdf.ValueTypeNames.Bool).Set(True)
+    root_link.CreateAttribute("physxArticulation:sleepThreshold", Sdf.ValueTypeNames.Float).Set(0.0)
+    root_link.CreateAttribute("physxArticulation:stabilizationThreshold", Sdf.ValueTypeNames.Float).Set(0.0)
+    root_link.CreateAttribute("physxArticulation:solverPositionIterationCount",
+                              Sdf.ValueTypeNames.Int).Set(config.solver_position_iterations)
+    root_link.CreateAttribute("physxArticulation:solverVelocityIterationCount",
+                              Sdf.ValueTypeNames.Int).Set(config.solver_velocity_iterations)
 
 
 class PhysicalCableHandle:
