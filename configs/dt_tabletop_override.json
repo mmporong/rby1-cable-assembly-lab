@@ -52,7 +52,7 @@
   },
   "height_ik": {
     "nullspace_gain": 0.3,
-    "preferred_error_limit_rad": 0.015,
+    "preferred_error_limit_rad": 0.06,
     "pregrasp_distance_m": 0.002,
     "grasp_frames": {
       "right_grasp": {

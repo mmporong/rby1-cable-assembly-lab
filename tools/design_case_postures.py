@@ -26,8 +26,8 @@ from rby1_cable_assembly.height_task import CONTROLLED_JOINT_ORDER, select_heigh
 
 TOOL_TO_GRASP_M = 0.2306
 JOINT_MARGIN_RAD = 0.08
-# The tracked posture settles about 0.08 rad past the design toward these limits,
-# and a joint resting on its limit cuts the INSERT rate to a third.
+# A joint resting on one of these limits cuts the INSERT rate to a third. The margin
+# only reaches the run with a preferred_error_limit_rad that lets the arm follow it.
 ALIGN_JOINT_MARGIN_RAD = {"right_arm_1": 0.20, "left_arm_1": 0.20, "right_arm_5": 0.16, "left_arm_5": 0.16}
 TORSO_1_LIMIT_RAD = 0.93
 ROOT_ABOVE_TABLE_M = 0.00985 + 0.0001
