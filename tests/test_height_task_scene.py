@@ -229,12 +229,7 @@ def test_recorded_geometry_matches_frozen_colliders_and_places_undersides_on_tab
                 assert underside - case.table_top_world_m == pytest.approx(.0001, abs=1e-12)
 
 
-def test_runtime_table_has_no_auxiliary_supports_and_stages_floor_contact_cable(tmp_path):
-    source = frozen_task()
-    case = select_height_case(REPO / "configs/task.json", case_id="height-d21d92c7e9b84f96")
-    cfg = SimpleNamespace(rj45_task=source, plug=SimpleNamespace(init_state=SimpleNamespace()),
-                          socket=SimpleNamespace(init_state=SimpleNamespace()))
-    apply_case_overrides(cfg, source, derive_case_overrides(case, source))
+def write_unit_bench(tmp_path):
     bench_path = tmp_path / "unit-bench.usda"
     bench = Usd.Stage.CreateNew(str(bench_path))
     root = UsdGeom.Xform.Define(bench, "/Bench").GetPrim()
@@ -256,6 +251,16 @@ def test_runtime_table_has_no_auxiliary_supports_and_stages_floor_contact_cable(
     collider.AddScaleOp().Set(Gf.Vec3f(.91, 1.28, 1.0))
     UsdPhysics.CollisionAPI.Apply(collider.GetPrim())
     bench.GetRootLayer().Save()
+    return bench_path
+
+
+def test_runtime_table_has_no_auxiliary_supports_and_stages_floor_contact_cable(tmp_path):
+    source = frozen_task()
+    case = select_height_case(REPO / "configs/task.json", case_id="height-d21d92c7e9b84f96")
+    cfg = SimpleNamespace(rj45_task=source, plug=SimpleNamespace(init_state=SimpleNamespace()),
+                          socket=SimpleNamespace(init_state=SimpleNamespace()))
+    apply_case_overrides(cfg, source, derive_case_overrides(case, source))
+    bench_path = write_unit_bench(tmp_path)
     stage = Usd.Stage.CreateInMemory()
     UsdGeom.Xform.Define(stage, "/World/envs/env_0")
     handle = prepare_runtime_bench(stage, "/World/envs/env_0", case,
@@ -307,3 +312,28 @@ def test_runtime_table_has_no_auxiliary_supports_and_stages_floor_contact_cable(
         "table_contact": True, "floor_contact": True, "tail_free": True,
         "auxiliary_tray": False,
     }
+
+
+def test_right_edge_extension_keeps_the_left_edge_and_gives_the_cable_a_long_run(tmp_path):
+    source = frozen_task()
+    case = select_height_case(REPO / "configs/task.json", case_id="height-d21d92c7e9b84f96")
+    cfg = SimpleNamespace(rj45_task=source, plug=SimpleNamespace(init_state=SimpleNamespace()),
+                          socket=SimpleNamespace(init_state=SimpleNamespace()))
+    apply_case_overrides(cfg, source, derive_case_overrides(case, source))
+    overlay = source["height_runtime_overlay"]
+    overlay["connector"] = {"bench_right_edge_y_m": -1.04}
+    overlay["cable_model"]["table_route"] = "right_edge"
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.Xform.Define(stage, "/World/envs/env_0")
+    report = prepare_runtime_bench(stage, "/World/envs/env_0", case,
+        table_source_path=SOURCE / source["assets"]["table"], frozen_task=source,
+        bench_asset=str(write_unit_bench(tmp_path))).describe()
+    assert report["bench_collision_min_world_m"][1] == pytest.approx(-1.04)
+    assert report["bench_collision_max_world_m"][1] == pytest.approx(.4095)
+    assert report["bench_collision_max_world_m"][2] == pytest.approx(case.table_top_world_m)
+    assert report["bench_collision_min_world_m"][0] == pytest.approx(.452535)
+    points = np.asarray(report["cable_boundaries_world_m"])
+    flat = points[np.isclose(points[:, 2], points[0, 2])]
+    assert np.allclose(flat[:, 0], points[0, 0])
+    assert np.ptp(flat[:, 1]) > .77
+    assert points[-1, 2] == pytest.approx(report["cable_config"]["radius_m"])

@@ -95,6 +95,19 @@ def prepare_runtime_bench(stage, env_root: str, case: HeightCase, *,
     scale.Set(Gf.Vec3d(*runtime_bench_scale))
     cache.Clear()
     box = cache.ComputeWorldBound(collision_root).ComputeAlignedBox()
+    right_edge_y = (frozen_task["height_runtime_overlay"].get("connector") or {}).get("bench_right_edge_y_m")
+    if right_edge_y is not None:
+        # Keep the left edge where it is, so only the cable's side of the table grows.
+        left_edge_y = float(box.GetMax()[1])
+        runtime_bench_scale[0] *= (left_edge_y - right_edge_y) / (left_edge_y - float(box.GetMin()[1]))
+        scale.Set(Gf.Vec3d(*runtime_bench_scale))
+        cache.Clear()
+        box = cache.ComputeWorldBound(collision_root).ComputeAlignedBox()
+        xyz = list(translation.Get())
+        xyz[1] += left_edge_y - float(box.GetMax()[1])
+        translation.Set(Gf.Vec3d(*xyz))
+        cache.Clear()
+        box = cache.ComputeWorldBound(collision_root).ComputeAlignedBox()
     xyz = list(translation.Get())
     xyz[2] -= float(box.GetMin()[2])
     translation.Set(Gf.Vec3d(*xyz))
@@ -140,7 +153,7 @@ def prepare_runtime_bench(stage, env_root: str, case: HeightCase, *,
         "resolved_bench_geometry": counts, "bench_translation_world_m": xyz,
         "bench_scale_xyz": list(runtime_bench_scale),
         "bench_configured_scale_xyz": list(configured_bench_scale),
-        "bench_runtime_local_x_scale": HEIGHT_BENCH_LOCAL_X_SCALE,
+        "bench_runtime_local_x_scale": runtime_bench_scale[0],
         "bench_world_y_expansion_local_axis": "x_due_to_canonical_90deg_z_rotation",
         "bench_configured_position_world_m": list(configured_bench_position),
         "bench_runtime_x_shift_m": HEIGHT_BENCH_X_SHIFT_M,
