@@ -220,6 +220,11 @@ def apply_case_overrides(cfg: Any, validated_task: dict[str, Any], overrides: di
         if velocity_iterations is not None:
             cfg.plug.spawn.rigid_props.solver_velocity_iteration_count = int(velocity_iterations)
             cfg.socket.spawn.rigid_props.solver_velocity_iteration_count = int(velocity_iterations)
+        position_iterations = connector.get("solver_position_iterations")
+        if position_iterations is not None:
+            cfg.plug.spawn.rigid_props.solver_position_iteration_count = int(position_iterations)
+            cfg.socket.spawn.rigid_props.solver_position_iteration_count = int(position_iterations)
+            cfg.robot.spawn.articulation_props.solver_position_iteration_count = int(position_iterations)
         for name, value in connector.get("scene_physx", {}).items():
             if not hasattr(cfg.sim.physx, name):
                 raise ValueError(f"this Isaac Lab has no PhysX setting named {name}")
