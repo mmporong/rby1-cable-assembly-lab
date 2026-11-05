@@ -526,9 +526,10 @@ def test_inertia_scale_authors_a_scaled_diagonal_only_when_requested():
         boundaries = MODULE.straight_boundaries((0.5, 0.0, 0.79), (1.0, 0.0, 0.0), config)
         handle = MODULE.author_physical_cable(stage, config.plug_prim_path, boundaries[0], (1.0, 0.0, 0.0),
                                               config, (0.5, 0.0, 0.79), boundaries)
-        return UsdPhysics.MassAPI(stage.GetPrimAtPath(handle.link_paths[3])).GetDiagonalInertiaAttr()
+        attribute = UsdPhysics.MassAPI(stage.GetPrimAtPath(handle.link_paths[3])).GetDiagonalInertiaAttr()
+        return attribute.Get() if attribute.HasAuthoredValue() else None
 
-    assert not link_inertia(1.0).HasAuthoredValue()
-    inertia = link_inertia(100.0).Get()
+    assert link_inertia(1.0) is None
+    inertia = link_inertia(100.0)
     assert inertia[0] == pytest.approx(inertia[2])
     assert inertia[0] > inertia[1] > 0.0
