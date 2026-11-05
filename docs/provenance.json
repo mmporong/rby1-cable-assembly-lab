@@ -1433,6 +1433,20 @@
       "floor_contact_after_pickup_verified": false,
       "full_task_success": null
     },
-    "supersedes_default_scene_only": "previous_nominal_and_height_results_are_legacy_0.35m_support_scene_records_unchanged"
+    "supersedes_default_scene_only": "previous_nominal_and_height_results_are_legacy_0.35m_support_scene_records_unchanged",
+    "evaluation_20261105": {
+      "controller_commit": "450dea3",
+      "cases": {
+        "train": 5,
+        "dev": 2,
+        "eval": 2
+      },
+      "success_count": 9,
+      "eval_runs": 1,
+      "connector": "dt-sealed-v1, Deutsch DT 4-pin representative dimensions, no pins, seals or latch",
+      "stability_velocity_input": "pose difference between physics steps; frozen evaluator and limits unchanged",
+      "physx_reported_input_result": "all nine would fail (peak 5.0-7.6 mm/s, 0.24-0.42 rad/s)",
+      "residual_root_cause": "unconfirmed; appears only with the cable, on CPU and GPU"
+    }
   }
 }
