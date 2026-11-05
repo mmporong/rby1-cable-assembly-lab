@@ -216,6 +216,10 @@ def apply_case_overrides(cfg: Any, validated_task: dict[str, Any], overrides: di
     if connector is not None:
         cfg.plug.spawn.usd_path = connector["plug_usd"]
         cfg.socket.spawn.usd_path = connector["socket_usd"]
+        velocity_iterations = connector.get("solver_velocity_iterations")
+        if velocity_iterations is not None:
+            cfg.plug.spawn.rigid_props.solver_velocity_iteration_count = int(velocity_iterations)
+            cfg.socket.spawn.rigid_props.solver_velocity_iteration_count = int(velocity_iterations)
         for key, value in connector["evaluation"].items():
             setattr(cfg, key, float(value))
         for key, value in connector["controller"].items():
