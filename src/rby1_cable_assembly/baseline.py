@@ -56,7 +56,7 @@ PRESENTATION_GATE = {
 PRESENTATION_GROUND = {
     "root_path": "/World/Ground",
     "material_path": "/World/BaselinePresentationLooks/SlateGround",
-    "rgb": (0.66, 0.69, 0.72),
+    "rgb": (0.42, 0.45, 0.48),
     "roughness": 0.75,
 }
 VIDEO_RESOLUTIONS = {
@@ -388,8 +388,8 @@ def presentation_camera_pose(
         raise ValueError(f"unknown presentation camera: {camera_name}")
     source = PRESENTATION_CAMERAS[camera_name]
     if tabletop_floor and camera_name == "wide":
-        return {"eye_world_m": (2.4, -1.7, 1.65),
-                "lookat_world_m": (0.50, -0.05, 0.65), "focal_length_mm": 26.0}
+        return {"eye_world_m": (2.2, -1.75, 1.6),
+                "lookat_world_m": (0.55, -0.32, 0.66), "focal_length_mm": 26.0}
     eye = np.asarray(source["eye_world_m"], dtype=np.float64)
     lookat = np.asarray(source["lookat_world_m"], dtype=np.float64)
     if camera_name == "close":
