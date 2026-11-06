@@ -388,7 +388,7 @@ def presentation_camera_pose(
         raise ValueError(f"unknown presentation camera: {camera_name}")
     source = PRESENTATION_CAMERAS[camera_name]
     if tabletop_floor and camera_name == "wide":
-        return {"eye_world_m": (2.2, -1.75, 1.6),
+        return {"eye_world_m": (2.55, -2.05, 1.85),
                 "lookat_world_m": (0.55, -0.32, 0.66), "focal_length_mm": 26.0}
     eye = np.asarray(source["eye_world_m"], dtype=np.float64)
     lookat = np.asarray(source["lookat_world_m"], dtype=np.float64)
