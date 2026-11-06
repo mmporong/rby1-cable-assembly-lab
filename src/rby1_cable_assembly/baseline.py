@@ -61,9 +61,17 @@ PRESENTATION_GROUND = {
 }
 # USD's default near plane is 1 m, which cuts open anything closer to the camera.
 RUNTIME_CAMERA_CLIPPING_M = (0.02, 100.0)
-# Below the connectors so the fingers pinching their sides do not hide the mating seam.
-TABLETOP_CLOSE_EYE_OFFSET_M = (1.2, 0.0, -0.18)
-TABLETOP_CLOSE_FOCAL_LENGTH_MM = 65.0
+# Close and moving: nearby perspective and parallax are what make the connectors read in depth.
+# Azimuth is measured from +x (the bench front) toward +y; each value sweeps over duration_steps.
+TABLETOP_ORBIT_SHOTS = {
+    "grasp_plug": {"azimuth_deg": (-68.0, -38.0), "elevation_deg": (16.0, 12.0), "distance_m": 0.50,
+                   "focal_length_mm": 45.0, "lookat_lift_m": 0.03, "duration_steps": 170},
+    "grasp_socket": {"azimuth_deg": (62.0, 40.0), "elevation_deg": (12.0, 8.0), "distance_m": 0.50,
+                     "focal_length_mm": 45.0, "lookat_lift_m": 0.06, "duration_steps": 150},
+    "close": {"azimuth_deg": (-48.0, 32.0), "elevation_deg": (-12.0, 20.0), "distance_m": 0.48,
+              "focal_length_mm": 50.0, "lookat_lift_m": 0.0, "duration_steps": 900},
+}
+TABLETOP_GRASP_GATE = {"enter_wrist_to_plug_m": 0.31, "leave_socket_lift_m": 0.065}
 VIDEO_RESOLUTIONS = {
     "640x360": (640, 360),
     "960x540": (960, 540),
@@ -390,24 +398,44 @@ def define_runtime_camera(stage: Any, camera_path: str) -> Any:
     return camera
 
 
-def presentation_camera_pose(
-    camera_name: str, assembly_goal_world_m: Sequence[float], *, tabletop_floor: bool = False
+def tabletop_orbit_pose(
+    camera_name: str, target_world_m: Sequence[float], shot_step: int
 ) -> dict[str, Any]:
-    """Return one immutable presentation pose, shifted with assembly height."""
+    """Pose along one orbit shot; a function of the step alone, so render spacing cannot change it."""
+
+    shot = TABLETOP_ORBIT_SHOTS[camera_name]
+    fraction = min(max(shot_step, 0) / shot["duration_steps"], 1.0)
+    azimuth, elevation = (
+        math.radians(start + (end - start) * fraction)
+        for start, end in (shot["azimuth_deg"], shot["elevation_deg"])
+    )
+    lookat = np.asarray(target_world_m, dtype=np.float64) + (0.0, 0.0, shot["lookat_lift_m"])
+    direction = np.asarray((math.cos(elevation) * math.cos(azimuth),
+                            math.cos(elevation) * math.sin(azimuth), math.sin(elevation)))
+    eye = lookat + shot["distance_m"] * direction
+    return {"eye_world_m": tuple(float(value) for value in eye),
+            "lookat_world_m": tuple(float(value) for value in lookat),
+            "focal_length_mm": float(shot["focal_length_mm"])}
+
+
+def presentation_camera_pose(
+    camera_name: str, assembly_goal_world_m: Sequence[float], *, tabletop_floor: bool = False,
+    shot_target_world_m: Sequence[float] | None = None, shot_step: int = 0,
+) -> dict[str, Any]:
+    """Return one presentation pose, shifted with assembly height."""
 
     goal = np.asarray(assembly_goal_world_m, dtype=np.float64)
     if goal.shape != (3,) or not np.isfinite(goal).all():
         raise ValueError("presentation assembly goal must be a finite three-vector")
+    if tabletop_floor and camera_name in TABLETOP_ORBIT_SHOTS:
+        target = goal if shot_target_world_m is None else shot_target_world_m
+        return tabletop_orbit_pose(camera_name, target, shot_step)
     if camera_name not in PRESENTATION_CAMERAS:
         raise ValueError(f"unknown presentation camera: {camera_name}")
     source = PRESENTATION_CAMERAS[camera_name]
     if tabletop_floor and camera_name == "wide":
         return {"eye_world_m": (2.55, -2.05, 1.85),
                 "lookat_world_m": (0.55, -0.32, 0.66), "focal_length_mm": 26.0}
-    if tabletop_floor and camera_name == "close":
-        return {"eye_world_m": tuple(float(value) for value in goal + TABLETOP_CLOSE_EYE_OFFSET_M),
-                "lookat_world_m": tuple(float(value) for value in goal),
-                "focal_length_mm": TABLETOP_CLOSE_FOCAL_LENGTH_MM}
     eye = np.asarray(source["eye_world_m"], dtype=np.float64)
     lookat = np.asarray(source["lookat_world_m"], dtype=np.float64)
     if camera_name == "close":
@@ -454,6 +482,11 @@ def presentation_snapshot_measurements(
     phase_name = str(names.get(str(phase_code), names.get(phase_code, "unknown"))).lower()
     socket, plug = poses[0, :3], poses[1, :3]
     midpoint = (socket + plug) * 0.5
+    ee_poses = snapshot.get("ee_poses_world_wxyz")
+    right_wrist_to_plug = None
+    if ee_poses is not None:
+        wrists = np.asarray(_json_value(ee_poses), dtype=np.float64).reshape(2, 7)
+        right_wrist_to_plug = float(np.linalg.norm(wrists[1, :3] - plug))
     return {
         "phase_code": phase_code,
         "phase_name": phase_name,
@@ -461,16 +494,45 @@ def presentation_snapshot_measurements(
         "object_root_distance_m": float(np.linalg.norm(socket - plug)),
         "object_midpoint_world_m": midpoint.tolist(),
         "midpoint_to_assembly_goal_m": float(np.linalg.norm(midpoint - goal)),
+        "socket_world_m": socket.tolist(),
+        "plug_world_m": plug.tolist(),
+        "right_wrist_to_plug_m": right_wrist_to_plug,
     }
 
 
 class PresentationCameraSelector:
-    """Three-capture entry gate with a wider return hysteresis."""
+    """Three-capture entry gate with a wider return hysteresis, plus optional grasp shots."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, grasp_shots: bool = False) -> None:
         self.camera_name = "wide"
         self.eligible_capture_streak = 0
         self.cut_count = 0
+        self.grasp_shots = grasp_shots
+        self.grasp_shots_done = False
+        self.shot_target_world_m: list[float] | None = None
+
+    def _follow_grasp(self, measurement: dict[str, Any]) -> None:
+        """Right hand closing on the plug, then the left hand carrying the adapter off the bench."""
+
+        if self.camera_name == "wide":
+            wrist = measurement["right_wrist_to_plug_m"]
+            if (not self.grasp_shots_done and wrist is not None
+                    and wrist <= TABLETOP_GRASP_GATE["enter_wrist_to_plug_m"]
+                    and measurement["phase_name"] in {"pregrasp", "close"}):
+                self.camera_name = "grasp_plug"
+                self.shot_target_world_m = measurement["plug_world_m"]
+        elif measurement["phase_name"] == "abort":
+            self.camera_name = "wide"
+            self.grasp_shots_done = True
+        elif self.camera_name == "grasp_plug":
+            if measurement["phase_name"] in {"check_lift", "align", "insert"}:
+                self.camera_name = "grasp_socket"
+                self.shot_target_world_m = measurement["socket_world_m"]
+        elif (self.camera_name == "grasp_socket"
+              and measurement["socket_world_m"][2] - self.shot_target_world_m[2]
+              >= TABLETOP_GRASP_GATE["leave_socket_lift_m"]):
+            self.camera_name = "wide"
+            self.grasp_shots_done = True
 
     def observe(
         self, snapshot: dict[str, Any] | None, assembly_goal_world_m: Sequence[float]
@@ -485,6 +547,8 @@ class PresentationCameraSelector:
             }
         measurement = presentation_snapshot_measurements(snapshot, assembly_goal_world_m)
         previous = self.camera_name
+        if self.grasp_shots and self.camera_name != "close":
+            self._follow_grasp(measurement)
         if self.camera_name == "close":
             if (
                 measurement["phase_name"] == "abort"
@@ -525,6 +589,7 @@ class PresentationCameraSelector:
             ),
             "eligible_capture_streak": self.eligible_capture_streak,
             "camera_changed": changed,
+            "shot_target_world_m": self.shot_target_world_m,
             "measurement": measurement,
         }
 
@@ -729,7 +794,12 @@ class RuntimeVideoRecorder:
             if assembly_goal_world_m is None
             else tuple(float(value) for value in assembly_goal_world_m)
         )
-        self.camera_selector = PresentationCameraSelector() if self.presentation else None
+        self.camera_selector = (
+            PresentationCameraSelector(grasp_shots=self._tabletop_floor()) if self.presentation else None
+        )
+        self._shot_target_world_m: list[float] | None = None
+        self._shot_first_step = 0
+        self._shot_step = 0
         self.camera_name = "wide" if self.presentation else "diagnostic"
         self.frames_dir = output_dir / "frames"
         self.frames_dir.mkdir(parents=True, exist_ok=False)
@@ -778,10 +848,15 @@ class RuntimeVideoRecorder:
                 "lookat_world_m": tuple(VIDEO_CAMERA["lookat_world_m"]),
                 "focal_length_mm": float(VIDEO_CAMERA["focal_length_mm"]),
             }
+        return presentation_camera_pose(
+            camera_name, self.assembly_goal_world_m, tabletop_floor=self._tabletop_floor(),
+            shot_target_world_m=getattr(self, "_shot_target_world_m", None),
+            shot_step=getattr(self, "_shot_step", 0),
+        )
+
+    def _tabletop_floor(self) -> bool:
         task = getattr(getattr(getattr(self, "env", None), "cfg", None), "rj45_task", {})
-        tabletop_floor = task.get("height_runtime_overlay", {}).get("scene_mode") == "common_tabletop_floor_cable"
-        return presentation_camera_pose(camera_name, self.assembly_goal_world_m,
-                                        tabletop_floor=tabletop_floor)
+        return task.get("height_runtime_overlay", {}).get("scene_mode") == "common_tabletop_floor_cable"
 
     def _set_camera(self, camera_name: str) -> None:
         pose = self._camera_pose(camera_name)
@@ -802,7 +877,13 @@ class RuntimeVideoRecorder:
             camera_gate = self.camera_selector.observe(
                 snapshot, self.assembly_goal_world_m
             )
-            if camera_gate["camera_name"] != self.camera_name:
+            if camera_gate["camera_changed"]:
+                self._shot_first_step = control_step
+                self._shot_target_world_m = (
+                    None if camera_gate["camera_name"] == "close" else camera_gate["shot_target_world_m"]
+                )
+            self._shot_step = control_step - self._shot_first_step
+            if camera_gate["camera_changed"] or self.camera_name in TABLETOP_ORBIT_SHOTS:
                 self._set_camera(camera_gate["camera_name"])
         warmup = 16 if not self.frame_records else 1
         for _ in range(warmup):
@@ -872,10 +953,13 @@ class RuntimeVideoRecorder:
             VIDEO_CAMERA
             if not self.presentation
             else {
-                "mode": "presentation_two_view_hard_cut",
+                "mode": ("presentation_orbit_shots" if self.camera_selector.grasp_shots
+                         else "presentation_two_view_hard_cut"),
                 "wide": self._camera_pose("wide"),
                 "close": self._camera_pose("close"),
                 "gate": PRESENTATION_GATE,
+                "orbit_shots": TABLETOP_ORBIT_SHOTS if self.camera_selector.grasp_shots else None,
+                "grasp_gate": TABLETOP_GRASP_GATE if self.camera_selector.grasp_shots else None,
                 "cut_count": self.camera_selector.cut_count,
                 "final_camera_name": self.camera_name,
             }

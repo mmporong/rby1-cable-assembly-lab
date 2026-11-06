@@ -332,15 +332,67 @@ def test_tabletop_camera_keeps_floor_visible_and_close_tracks_new_assembly_xy():
     assert close["lookat_world_m"] == pytest.approx((.55, -.002, 1.02))
 
 
-def test_tabletop_close_camera_sees_the_connectors_from_below_over_the_bench_edge():
+def test_tabletop_close_orbit_stays_near_above_the_bench_and_circles_the_seam():
     goal = (.55, -.02, .90)
-    close = baseline.presentation_camera_pose("close", goal, tabletop_floor=True)
-    eye, lookat = np.asarray(close["eye_world_m"]), np.asarray(close["lookat_world_m"])
-    assert lookat == pytest.approx(goal)
-    assert eye[2] < lookat[2]
-    bench_front_x, bench_top_z = 1.285, .68
-    height_at_edge = eye[2] + (lookat[2] - eye[2]) * (eye[0] - bench_front_x) / (eye[0] - lookat[0])
-    assert height_at_edge > bench_top_z
+    bench_top_z = .68
+    eyes = []
+    for step in (0, 450, 900, 5000):
+        close = baseline.presentation_camera_pose("close", goal, tabletop_floor=True, shot_step=step)
+        eye = np.asarray(close["eye_world_m"])
+        assert close["lookat_world_m"] == pytest.approx(goal)
+        assert np.linalg.norm(eye - goal) == pytest.approx(.48)
+        assert eye[2] > bench_top_z and eye[0] > goal[0]
+        eyes.append(eye)
+    assert eyes[0][1] < goal[1] < eyes[2][1]
+    assert eyes[0][2] < goal[2] < eyes[2][2]
+    assert eyes[3] == pytest.approx(eyes[2])
+
+
+def test_orbit_pose_depends_on_the_step_not_on_how_often_frames_are_rendered():
+    target = (.55, -.25, .69)
+    first = baseline.tabletop_orbit_pose("grasp_plug", target, 85)
+    assert baseline.tabletop_orbit_pose("grasp_plug", target, 85) == first
+    assert first["eye_world_m"] != baseline.tabletop_orbit_pose("grasp_plug", target, 86)["eye_world_m"]
+
+
+def _grasp_snapshot(phase_name, *, wrist_gap_m=.4, socket_z=.69):
+    codes = {"pregrasp": 0, "close": 1, "check_lift": 2, "align": 3, "abort": 7}
+    return {
+        "object_order": ["socket", "plug"],
+        "object_poses_world_wxyz": [[.55, .24, socket_z, 1, 0, 0, 0], [.55, -.25, .69, 1, 0, 0, 0]],
+        "ee_poses_world_wxyz": [[.55, .24, 1.0, 1, 0, 0, 0], [.55, -.25, .69 + wrist_gap_m, 1, 0, 0, 0]],
+        "grip_proven": [False, False],
+        "phase": codes[phase_name],
+        "phase_name_by_code": {str(code): name for name, code in codes.items()},
+    }
+
+
+def test_grasp_shots_follow_the_right_grasp_then_the_left_lift_and_return_once():
+    selector = baseline.PresentationCameraSelector(grasp_shots=True)
+    goal = (.55, 0.0, .90)
+    assert selector.observe(_grasp_snapshot("pregrasp"), goal)["camera_name"] == "wide"
+    entered = selector.observe(_grasp_snapshot("pregrasp", wrist_gap_m=.30), goal)
+    assert entered["camera_name"] == "grasp_plug"
+    assert entered["shot_target_world_m"] == pytest.approx([.55, -.25, .69])
+    assert selector.observe(_grasp_snapshot("close", wrist_gap_m=.25), goal)["camera_name"] == "grasp_plug"
+    lifted = selector.observe(_grasp_snapshot("check_lift", wrist_gap_m=.25), goal)
+    assert lifted["camera_name"] == "grasp_socket"
+    assert lifted["shot_target_world_m"] == pytest.approx([.55, .24, .69])
+    rising = selector.observe(_grasp_snapshot("align", wrist_gap_m=.25, socket_z=.74), goal)
+    assert rising["camera_name"] == "grasp_socket"
+    left = selector.observe(_grasp_snapshot("align", wrist_gap_m=.25, socket_z=.76), goal)
+    assert left["camera_name"] == "wide"
+    assert selector.observe(_grasp_snapshot("pregrasp", wrist_gap_m=.25), goal)["camera_name"] == "wide"
+    assert selector.cut_count == 3
+
+
+def test_grasp_shot_returns_to_wide_on_abort_and_plain_selector_ignores_grasps():
+    goal = (.55, 0.0, .90)
+    selector = baseline.PresentationCameraSelector(grasp_shots=True)
+    selector.observe(_grasp_snapshot("pregrasp", wrist_gap_m=.30), goal)
+    assert selector.observe(_grasp_snapshot("abort", wrist_gap_m=.30), goal)["camera_name"] == "wide"
+    plain = baseline.PresentationCameraSelector()
+    assert plain.observe(_grasp_snapshot("pregrasp", wrist_gap_m=.30), goal)["camera_name"] == "wide"
 
 
 def test_runtime_camera_near_plane_does_not_cut_the_closest_view():
