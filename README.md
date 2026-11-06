@@ -144,7 +144,7 @@ python -m rby1_cable_assembly.height_baseline \
   --output-dir artifacts/height-case
 ```
 
-위 명령은 저장소 기본 설정을 쓴다. 시험 커넥터 결과를 재현하려면 `tools/brev/packet.py`에 `--task-override @configs/dt_tabletop_override.json`과 `--case-postures configs/dt_case_postures.json`을 주어 실행 패킷을 만든다. 자세 파일은 `tools/design_case_postures.py`가 case 기하와 고정 시드로 계산한다. 영상이 없는 실행은 `--device cpu`가 GPU보다 약 3배 빠르다.
+위 명령은 저장소 기본 설정을 쓴다. 시험 커넥터 결과를 재현하려면 `tools/brev/packet.py`에 `--task-override @configs/dt_tabletop_override.json`과 `--case-postures configs/dt_case_postures.json`을 주어 실행 패킷을 만든다. 자세 파일은 `tools/design_case_postures.py`가 case 기하와 고정 시드로 계산한다. 영상이 없는 실행은 `--device cpu`가 GPU보다 약 3배 빠르다. 발표 영상은 `--no-video`를 빼고 `--render-every 1 --video-resolution 3840x2160 --video-fps 30`을 주어 만든다. 영상 외형은 물리에 영향을 주지 않는다.
 
 현재 장면은 플러그와 어댑터를 같은 Seattle Lab Table 상면에 놓는다. 물체 아래에는 별도 받침을 만들지 않는다. 지름 8mm, 길이 2m인 케이블은 작업대 위에 여유 길이를 둔 뒤 모서리 아래로 내려가며, 자유단 일부가 바닥에 놓인다. 초기 링크 간격, 작업대·바닥 높이, 바닥 접촉 꼬리 형상은 CPU 검사에서 통과했다. 중력 아래에서 접촉이 유지되는지와 로봇 동작 중 케이블이 어떻게 움직이는지는 Isaac GPU 실행으로 판정한다.
 
