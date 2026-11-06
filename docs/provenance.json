@@ -1453,23 +1453,24 @@
       "superseded_commit": "450dea3 used a pose difference velocity input and is not counted"
     },
     "evaluation_20261106": {
-      "controller_commit": "0a05757",
+      "controller_commit": "5f694ec",
       "cases": {
         "train": 5,
         "dev": 2,
         "eval": 2
       },
       "success_count": 9,
-      "eval_runs_across_commits": 4,
+      "eval_runs_across_commits": 5,
       "eval_failed_before_this_commit": "cdc6c13 was 8/9, a4d90588 timed out; the controller changed after that run",
       "physics_device": "cpu",
       "gpu_reproduction": {
         "case": "height-dfb0562afd036d84",
-        "steps": 3075,
+        "steps": 2997,
         "success": true
       },
-      "cable_route": "folded slack at the plug, straight run to the right edge, no fixture",
-      "bench_right_edge_y_m": -0.87,
+      "cable_route": "straight run from the plug to the right edge, no fold, no fixture",
+      "bench_right_edge_y_m": -1.04,
+      "right_grip_force_n": 10.0,
       "evaluator": "frozen formula and limits with PhysX reported velocity",
       "supersedes": "evaluation_20261105, which used the far edge route"
     }
