@@ -288,6 +288,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.record_video:
         width, height = baseline.VIDEO_RESOLUTIONS[args.video_resolution]
         launcher_args.update({"enable_cameras": True, "width": width, "height": height})
+        if args.video_presentation:
+            launcher_args["rendering_mode"] = "quality"
     app = AppLauncher(launcher_args).app
     exit_code = 1
     try:

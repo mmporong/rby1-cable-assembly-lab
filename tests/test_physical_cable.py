@@ -568,3 +568,46 @@ def test_detached_plug_joint_is_not_authored():
 def test_unknown_plug_joint_is_rejected():
     with pytest.raises(ValueError, match="plug joint must be"):
         MODULE.PhysicalCableConfig(plug_joint="glued")
+
+
+def test_visual_tube_overlaps_its_neighbours_and_has_no_physics():
+    from pxr import Usd, UsdGeom, UsdPhysics
+
+    stage = Usd.Stage.CreateInMemory()
+    UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Xform.Define(stage, "/World/Plug").GetPrim())
+    config = MODULE.PhysicalCableConfig(table_top_z_m=-10.0)
+    handle = MODULE.author_physical_cable(stage, "/World/Plug", (0, 0, 1), (0, -1, 0), config)
+    for path in handle.link_paths:
+        tube = UsdGeom.Capsule.Get(stage, f"{path}/Visual")
+        assert tube.GetHeightAttr().Get() == pytest.approx(config.segment_length_m)
+        assert tube.ComputeVisibility() == UsdGeom.Tokens.invisible
+        assert not tube.GetPrim().HasAPI(UsdPhysics.CollisionAPI)
+
+
+def test_presentation_shows_a_plain_bench_and_the_tube_without_touching_colliders():
+    from pxr import Usd, UsdGeom, UsdPhysics
+
+    from rby1_cable_assembly.presentation_look import show_cable_tube, show_plain_bench
+
+    stage = Usd.Stage.CreateInMemory()
+    UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Xform.Define(stage, "/World/Plug").GetPrim())
+    config = MODULE.PhysicalCableConfig(table_top_z_m=-10.0, prim_path="/World/Cable")
+    handle = MODULE.author_physical_cable(stage, "/World/Plug", (0, 0, 1), (0, -1, 0), config)
+    visuals = UsdGeom.Xform.Define(stage, "/World/Bench/Visuals")
+    collider = UsdGeom.Cube.Define(stage, "/World/Bench/Collisions/Cube")
+    UsdPhysics.CollisionAPI.Apply(collider.GetPrim())
+
+    show_plain_bench(stage, "/World/Bench", (0.45, -1.04, 0.0), (1.28, 0.41, 0.82))
+    show_cable_tube(stage, "/World/Cable/Links")
+
+    assert visuals.ComputeVisibility() == UsdGeom.Tokens.invisible
+    assert collider.GetPrim().HasAPI(UsdPhysics.CollisionAPI)
+    top = UsdGeom.Xformable(stage.GetPrimAtPath("/World/BaselinePresentationLooks/Bench/Top"))
+    box = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_]).ComputeWorldBound(top.GetPrim()).ComputeAlignedBox()
+    assert box.GetMax()[2] == pytest.approx(0.82)
+    assert box.GetMin()[1] == pytest.approx(-1.04)
+    link = handle.link_paths[0]
+    assert UsdGeom.Capsule.Get(stage, f"{link}/Collider").ComputeVisibility() == UsdGeom.Tokens.invisible
+    assert UsdGeom.Capsule.Get(stage, f"{link}/Visual").ComputeVisibility() == UsdGeom.Tokens.inherited
+    assert stage.GetPrimAtPath(f"{link}/Collider").HasAPI(UsdPhysics.CollisionAPI)
+

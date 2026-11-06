@@ -56,13 +56,15 @@ PRESENTATION_GATE = {
 PRESENTATION_GROUND = {
     "root_path": "/World/Ground",
     "material_path": "/World/BaselinePresentationLooks/SlateGround",
-    "rgb": (0.20, 0.23, 0.26),
+    "rgb": (0.66, 0.69, 0.72),
     "roughness": 0.75,
 }
 VIDEO_RESOLUTIONS = {
     "640x360": (640, 360),
     "960x540": (960, 540),
     "1920x1080": (1920, 1080),
+    "2560x1440": (2560, 1440),
+    "3840x2160": (3840, 2160),
 }
 CONTROLLER_SNAPSHOT_FIELDS = (
     "terminal_mask", "timestamp_s", "phase", "phase_name_by_code",
@@ -723,6 +725,8 @@ class RuntimeVideoRecorder:
         self.ground_report = (
             apply_presentation_ground_material(stage) if self.presentation else None
         )
+        if self.presentation and hasattr(env, "height_scene_report"):
+            self._apply_height_look(stage)
         camera_path = "/World/BaselineRuntimeCamera"
         camera = UsdGeom.Camera.Define(stage, camera_path)
         self._camera_focal_length = camera.CreateFocalLengthAttr()
@@ -733,6 +737,22 @@ class RuntimeVideoRecorder:
         self.render_product = rep.create.render_product(camera_path, resolution)
         self.annotator = rep.AnnotatorRegistry.get_annotator("rgb", device="cpu")
         self.annotator.attach([self.render_product])
+
+    def _apply_height_look(self, stage: Any) -> None:
+        from .presentation_look import apply_studio_light, show_cable_tube, show_plain_bench
+
+        report = self.env.height_scene_report()
+        env_root = report["env_root"]
+        look = {
+            "bench": show_plain_bench(stage, f"{env_root}/HeightFixtures/SimReadyBench",
+                                      report["bench_collision_min_world_m"],
+                                      report["bench_collision_max_world_m"]),
+            "cable": show_cable_tube(stage, f"{env_root}/PhysicalCable/Links"),
+            "light": apply_studio_light(stage),
+        }
+        (self.output_dir / "presentation-look.json").write_text(
+            json.dumps(look, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
 
     def _camera_pose(self, camera_name: str) -> dict[str, Any]:
         if camera_name == "diagnostic":
@@ -813,12 +833,13 @@ class RuntimeVideoRecorder:
         concat_path = self.output_dir / "frames.ffconcat"
         expected_duration_s = write_timed_ffconcat(concat_path, self.frame_records, self.fps)
         ffmpeg, ffmpeg_source = resolve_ffmpeg_executable()
+        quality = ["-crf", "16", "-preset", "slow"] if self.presentation else []
         command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0",
-                   "-i", str(concat_path), "-vf", f"fps={self.fps}", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                   "-movflags", "+faststart", str(self.video_path)]
+                   "-i", str(concat_path), "-vf", f"fps={self.fps}", "-c:v", "libx264", *quality,
+                   "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(self.video_path)]
         completed = subprocess.run(
             command, check=False, capture_output=True, text=True,
-            timeout=_subprocess_timeout(self.deadline_utc, 180),
+            timeout=_subprocess_timeout(self.deadline_utc, 1500 if self.presentation else 180),
         )
         if completed.returncode != 0 or not self.video_path.is_file() or self.video_path.stat().st_size == 0:
             raise RuntimeError(f"ffmpeg runtime video validation failed: {completed.stderr.strip()}")

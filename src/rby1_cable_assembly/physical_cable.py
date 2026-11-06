@@ -14,6 +14,9 @@ from typing import Any, Sequence
 import numpy as np
 
 
+CABLE_RGB = (0.92, 0.42, 0.04)
+
+
 @dataclass(frozen=True)
 class PhysicalCableConfig:
     link_count: int = 24
@@ -402,6 +405,13 @@ def author_physical_cable(
             capsule.GetPrim().CreateAttribute("physxCollision:contactOffset", Sdf.ValueTypeNames.Float).Set(config.contact_offset_m)
             capsule.GetPrim().CreateAttribute("physxCollision:restOffset", Sdf.ValueTypeNames.Float).Set(config.rest_offset_m)
             UsdShade.MaterialBindingAPI.Apply(capsule.GetPrim()).Bind(material, materialPurpose="physics")
+            # Longer than the collider so neighbours overlap into one tube; videos switch to it.
+            tube = UsdGeom.Capsule.Define(stage, f"{path}/Visual")
+            tube.CreateAxisAttr(UsdGeom.Tokens.y)
+            tube.CreateRadiusAttr(config.radius_m)
+            tube.CreateHeightAttr(config.segment_length_m)
+            tube.CreateDisplayColorAttr([Gf.Vec3f(*CABLE_RGB)])
+            tube.MakeInvisible()
         half = config.segment_length_m * 0.5
         for i, joint_path in enumerate(joint_paths):
             if i == 0 and config.plug_joint == "none":
