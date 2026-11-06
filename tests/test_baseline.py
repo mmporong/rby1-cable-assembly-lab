@@ -333,19 +333,22 @@ def test_tabletop_camera_keeps_floor_visible_and_close_tracks_new_assembly_xy():
 
 
 def test_tabletop_close_orbit_stays_near_above_the_bench_and_circles_the_seam():
-    goal = (.55, -.02, .90)
+    goal = (.55, 0.0, .90)
+    seam = np.asarray((.55, -.015, .90))
     bench_top_z = .68
-    eyes = []
+    eyes, focal_lengths = [], []
     for step in (0, 450, 900, 5000):
         close = baseline.presentation_camera_pose("close", goal, tabletop_floor=True, shot_step=step)
         eye = np.asarray(close["eye_world_m"])
-        assert close["lookat_world_m"] == pytest.approx(goal)
-        assert np.linalg.norm(eye - goal) == pytest.approx(.48)
-        assert eye[2] > bench_top_z and eye[0] > goal[0]
+        assert close["lookat_world_m"] == pytest.approx(tuple(seam))
+        assert np.linalg.norm(eye - seam) == pytest.approx(.40)
+        assert eye[2] > bench_top_z and eye[0] > seam[0]
         eyes.append(eye)
-    assert eyes[0][1] < goal[1] < eyes[2][1]
-    assert eyes[0][2] < goal[2] < eyes[2][2]
+        focal_lengths.append(close["focal_length_mm"])
+    assert eyes[0][1] < seam[1] < eyes[2][1]
+    assert eyes[0][2] < seam[2] < eyes[2][2]
     assert eyes[3] == pytest.approx(eyes[2])
+    assert focal_lengths[0] < focal_lengths[1] < focal_lengths[2] == focal_lengths[3]
 
 
 def test_orbit_pose_depends_on_the_step_not_on_how_often_frames_are_rendered():

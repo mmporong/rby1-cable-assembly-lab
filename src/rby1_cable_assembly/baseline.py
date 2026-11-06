@@ -62,14 +62,18 @@ PRESENTATION_GROUND = {
 # USD's default near plane is 1 m, which cuts open anything closer to the camera.
 RUNTIME_CAMERA_CLIPPING_M = (0.02, 100.0)
 # Close and moving: nearby perspective and parallax are what make the connectors read in depth.
-# Azimuth is measured from +x (the bench front) toward +y; each value sweeps over duration_steps.
+# Azimuth is measured from +x (the bench front) toward +y; each range sweeps over duration_steps.
+# The close shot ends between the two hands, the only side their fingers leave the seam open.
 TABLETOP_ORBIT_SHOTS = {
-    "grasp_plug": {"azimuth_deg": (-68.0, -38.0), "elevation_deg": (16.0, 12.0), "distance_m": 0.50,
-                   "focal_length_mm": 45.0, "lookat_lift_m": 0.03, "duration_steps": 170},
-    "grasp_socket": {"azimuth_deg": (62.0, 40.0), "elevation_deg": (12.0, 8.0), "distance_m": 0.50,
-                     "focal_length_mm": 45.0, "lookat_lift_m": 0.06, "duration_steps": 150},
-    "close": {"azimuth_deg": (-48.0, 32.0), "elevation_deg": (-12.0, 20.0), "distance_m": 0.48,
-              "focal_length_mm": 50.0, "lookat_lift_m": 0.0, "duration_steps": 900},
+    "grasp_plug": {"azimuth_deg": (-68.0, -38.0), "elevation_deg": (16.0, 12.0), "distance_m": 0.42,
+                   "focal_length_mm": (50.0, 50.0), "lookat_offset_m": (0.0, 0.0, 0.04),
+                   "duration_steps": 170},
+    "grasp_socket": {"azimuth_deg": (62.0, 40.0), "elevation_deg": (12.0, 8.0), "distance_m": 0.42,
+                     "focal_length_mm": (50.0, 50.0), "lookat_offset_m": (0.0, 0.0, 0.05),
+                     "duration_steps": 150},
+    "close": {"azimuth_deg": (-40.0, 12.0), "elevation_deg": (-12.0, 6.0), "distance_m": 0.40,
+              "focal_length_mm": (50.0, 85.0), "lookat_offset_m": (0.0, -0.015, 0.0),
+              "duration_steps": 900},
 }
 TABLETOP_GRASP_GATE = {"enter_wrist_to_plug_m": 0.31, "leave_socket_lift_m": 0.065}
 VIDEO_RESOLUTIONS = {
@@ -405,17 +409,18 @@ def tabletop_orbit_pose(
 
     shot = TABLETOP_ORBIT_SHOTS[camera_name]
     fraction = min(max(shot_step, 0) / shot["duration_steps"], 1.0)
-    azimuth, elevation = (
-        math.radians(start + (end - start) * fraction)
-        for start, end in (shot["azimuth_deg"], shot["elevation_deg"])
+    azimuth, elevation, focal_length = (
+        start + (end - start) * fraction
+        for start, end in (shot["azimuth_deg"], shot["elevation_deg"], shot["focal_length_mm"])
     )
-    lookat = np.asarray(target_world_m, dtype=np.float64) + (0.0, 0.0, shot["lookat_lift_m"])
+    azimuth, elevation = math.radians(azimuth), math.radians(elevation)
+    lookat = np.asarray(target_world_m, dtype=np.float64) + shot["lookat_offset_m"]
     direction = np.asarray((math.cos(elevation) * math.cos(azimuth),
                             math.cos(elevation) * math.sin(azimuth), math.sin(elevation)))
     eye = lookat + shot["distance_m"] * direction
     return {"eye_world_m": tuple(float(value) for value in eye),
             "lookat_world_m": tuple(float(value) for value in lookat),
-            "focal_length_mm": float(shot["focal_length_mm"])}
+            "focal_length_mm": float(focal_length)}
 
 
 def presentation_camera_pose(
@@ -885,7 +890,9 @@ class RuntimeVideoRecorder:
             self._shot_step = control_step - self._shot_first_step
             if camera_gate["camera_changed"] or self.camera_name in TABLETOP_ORBIT_SHOTS:
                 self._set_camera(camera_gate["camera_name"])
-        warmup = 16 if not self.frame_records else 1
+        # The renderer accumulates over time, so a cut needs extra passes to drop the previous view.
+        cut = camera_gate is not None and camera_gate["camera_changed"]
+        warmup = 16 if not self.frame_records else 8 if cut else 1
         for _ in range(warmup):
             self.env.sim.render()
         rgb = np.asarray(self.annotator.get_data())
