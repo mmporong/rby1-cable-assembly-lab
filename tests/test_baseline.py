@@ -332,6 +332,28 @@ def test_tabletop_camera_keeps_floor_visible_and_close_tracks_new_assembly_xy():
     assert close["lookat_world_m"] == pytest.approx((.55, -.002, 1.02))
 
 
+def test_tabletop_close_camera_sees_the_connectors_from_below_over_the_bench_edge():
+    goal = (.55, -.02, .90)
+    close = baseline.presentation_camera_pose("close", goal, tabletop_floor=True)
+    eye, lookat = np.asarray(close["eye_world_m"]), np.asarray(close["lookat_world_m"])
+    assert lookat == pytest.approx(goal)
+    assert eye[2] < lookat[2]
+    bench_front_x, bench_top_z = 1.285, .68
+    height_at_edge = eye[2] + (lookat[2] - eye[2]) * (eye[0] - bench_front_x) / (eye[0] - lookat[0])
+    assert height_at_edge > bench_top_z
+
+
+def test_runtime_camera_near_plane_does_not_cut_the_closest_view():
+    from pxr import Usd
+
+    stage = Usd.Stage.CreateInMemory()
+    camera = baseline.define_runtime_camera(stage, "/World/Camera")
+    near, far = camera.GetClippingRangeAttr().Get()
+    assert near < .1
+    assert far > 10.
+    assert camera.GetHorizontalApertureAttr().Get() == pytest.approx(36.)
+
+
 def test_runtime_cable_configuration_uses_task_dimensions_and_anchor():
     task = {"table": {"top_height_m": .75}, "height_runtime_overlay": {
         "cable_model": {"link_count": 96, "total_length_m": 2., "radius_m": .004,

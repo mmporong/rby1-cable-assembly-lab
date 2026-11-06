@@ -59,6 +59,11 @@ PRESENTATION_GROUND = {
     "rgb": (0.42, 0.45, 0.48),
     "roughness": 0.75,
 }
+# USD's default near plane is 1 m, which cuts open anything closer to the camera.
+RUNTIME_CAMERA_CLIPPING_M = (0.02, 100.0)
+# Below the connectors so the fingers pinching their sides do not hide the mating seam.
+TABLETOP_CLOSE_EYE_OFFSET_M = (1.2, 0.0, -0.18)
+TABLETOP_CLOSE_FOCAL_LENGTH_MM = 65.0
 VIDEO_RESOLUTIONS = {
     "640x360": (640, 360),
     "960x540": (960, 540),
@@ -376,6 +381,15 @@ def validate_runtime_video(
             "decoded_near_end_frame": True, "near_end_seek_s": near_end_s}
 
 
+def define_runtime_camera(stage: Any, camera_path: str) -> Any:
+    from pxr import Gf, UsdGeom
+
+    camera = UsdGeom.Camera.Define(stage, camera_path)
+    camera.CreateHorizontalApertureAttr(36.0)
+    camera.CreateClippingRangeAttr(Gf.Vec2f(*RUNTIME_CAMERA_CLIPPING_M))
+    return camera
+
+
 def presentation_camera_pose(
     camera_name: str, assembly_goal_world_m: Sequence[float], *, tabletop_floor: bool = False
 ) -> dict[str, Any]:
@@ -390,6 +404,10 @@ def presentation_camera_pose(
     if tabletop_floor and camera_name == "wide":
         return {"eye_world_m": (2.55, -2.05, 1.85),
                 "lookat_world_m": (0.55, -0.32, 0.66), "focal_length_mm": 26.0}
+    if tabletop_floor and camera_name == "close":
+        return {"eye_world_m": tuple(float(value) for value in goal + TABLETOP_CLOSE_EYE_OFFSET_M),
+                "lookat_world_m": tuple(float(value) for value in goal),
+                "focal_length_mm": TABLETOP_CLOSE_FOCAL_LENGTH_MM}
     eye = np.asarray(source["eye_world_m"], dtype=np.float64)
     lookat = np.asarray(source["lookat_world_m"], dtype=np.float64)
     if camera_name == "close":
@@ -728,9 +746,8 @@ class RuntimeVideoRecorder:
         if self.presentation and hasattr(env, "height_scene_report"):
             self._apply_height_look(stage)
         camera_path = "/World/BaselineRuntimeCamera"
-        camera = UsdGeom.Camera.Define(stage, camera_path)
+        camera = define_runtime_camera(stage, camera_path)
         self._camera_focal_length = camera.CreateFocalLengthAttr()
-        camera.CreateHorizontalApertureAttr(36.0)
         self._camera_transform = camera.AddTransformOp()
         self._Gf = Gf
         self._set_camera(self.camera_name)
