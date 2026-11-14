@@ -2,6 +2,12 @@
 
 계획은 [PLAN.md](PLAN.md)에 있다. 조각을 끝낼 때마다 이 문서를 갱신하고 커밋한다.
 
+## 2026-11-14 RL Triage 적용 검증
+
+- 실제 height 로그를 기존 RL Triage 입력으로 변환하는 `rby1_cable_assembly.triage` 추가. 성공·무효 실행은 호스트 gate로 차단한다.
+- 실패 2건에 기존 Nemotron 3.5를 실제 호출했다. 접촉 실패는 전제 검증에서 HOLD, 시간 초과는 가설 등록 후 실행 어댑터 부재로 HOLD였다. 합계 9회 모델 호출, 검사·교정·새 시뮬레이션 0건이다.
+- 보강본 전체 CPU 검사 231 passed, 1 skipped. 기존 에이전트의 RBY1 진단·교정 유효성은 아직 입증되지 않았다. 상세 제한과 원본 경로는 [검증 기록](docs/TRIAGE-VALIDATION.md)에 있다.
+
 ## 지금 위치
 
 - 기준: 2026-11-06 04:00 UTC (KST 13:00), `main`

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from rby1_cable_assembly.triage import export
+from rby1_cable_assembly.triage import export, summarize
 
 
 @pytest.fixture
@@ -16,9 +16,10 @@ def recorded(tmp_path):
         "runtime_validated": True, "terminal_observed": True,
         "training_executed": False, "policy_checkpoint_loaded": False,
         "controller": "reference", "actual_control_steps": 21, "maximum_control_steps": 40,
+        "height_case_task_success": False,
         "contact_thresholds_n": {"forbidden_contact_force_n": 1, "hard_contact_force_n": 25},
         "terminal_snapshot": {"independent_eval_valid": True, "independent_eval_success": False,
-                              "termination_reason_code": 7},
+                              "termination_reason_code": 7, "terminal_mask": True},
         "terminal_evaluation": {"valid": True, "success": False, "terminal_mask": True,
             "termination_reason_code": 7, "termination_reason_by_code": {"7": "forbidden_contact"},
             "measurements": {"forbidden_contact_load_peak_n": 2.5}},
@@ -50,6 +51,8 @@ def test_preserves_sparse_series_and_separate_terminal(recorded, tmp_path):
 def test_gate_avoids_diagnosing_success_or_invalid(recorded, tmp_path, valid, success, expected):
     run, report = recorded
     report["terminal_evaluation"].update(valid=valid, success=success)
+    report["terminal_snapshot"]["independent_eval_success"] = success
+    report["height_case_task_success"] = success
     (run / "report.json").write_text(json.dumps(report))
     (run / "controller-samples.jsonl").unlink()
     out = tmp_path / "out"
@@ -74,9 +77,24 @@ def test_rejects_out_of_order_samples(recorded, tmp_path):
         export(run, tmp_path / "out")
 
 
-def test_rejects_contradictory_terminal(recorded, tmp_path):
+@pytest.mark.parametrize("field", ["success", "mask", "height_success"])
+def test_rejects_contradictory_terminal(recorded, tmp_path, field):
     run, report = recorded
-    report["terminal_snapshot"]["independent_eval_success"] = True
+    if field == "success":
+        report["terminal_snapshot"]["independent_eval_success"] = True
+    elif field == "mask":
+        report["terminal_snapshot"]["terminal_mask"] = False
+    else:
+        report["height_case_task_success"] = True
     (run / "report.json").write_text(json.dumps(report))
-    with pytest.raises(ValueError, match="mismatch"):
-        export(run, tmp_path / "out")
+    assert export(run, tmp_path / "out")["status"] == "HOLD_invalid_or_incomplete"
+    assert not (tmp_path / "out/run").exists()
+
+
+@pytest.mark.parametrize("n", [6, 278])
+def test_summary_matches_extract_tb_window(n):
+    values = list(range(n))
+    width = max(1, n // 5)
+    result = summarize(values)
+    assert result["mean_first_20pct"] == sum(values[:width]) / width
+    assert result["mean_last_20pct"] == sum(values[-width:]) / width

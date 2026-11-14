@@ -50,7 +50,7 @@ def number(value):
 
 
 def summarize(values: list) -> dict:
-    count = max(1, math.ceil(len(values) / 5))
+    count = max(1, len(values) // 5)
     return {"n": len(values), "first": values[0], "last": values[-1],
             "min": min(values), "max": max(values),
             "mean_first_20pct": sum(values[:count]) / count,
@@ -82,9 +82,15 @@ def export(run_dir: Path, out: Path) -> dict:
             "model_calls": 0, "correction_applied": False,
             "policy_recovery_verified": False, "new_simulation_executed": False,
             "evaluation_scope": "retrospective_development_only"}
+    terminal = report.get("terminal_snapshot") or {}
     valid = (report.get("runtime_validated") is True and report.get("terminal_observed") is True
              and evaluation.get("valid") is True and evaluation.get("terminal_mask") is True
-             and type(evaluation.get("success")) is bool)
+             and type(evaluation.get("success")) is bool
+             and terminal.get("terminal_mask") is True
+             and terminal.get("independent_eval_valid") is True
+             and terminal.get("independent_eval_success") is evaluation.get("success")
+             and report.get("height_case_task_success") is evaluation.get("success")
+             and terminal.get("termination_reason_code") == evaluation.get("termination_reason_code"))
     status = "eligible_failure" if valid else "HOLD_invalid_or_incomplete"
     if valid and evaluation["success"]:
         status = "no_intervention_success"
