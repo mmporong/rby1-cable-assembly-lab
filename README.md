@@ -62,6 +62,7 @@
 | `python -m rby1_cable_assembly.preview` | 구버전 받침대·0.35m 케이블 장면의 RTX PNG 저장. 현재 기본 장면 미리보기에는 사용하지 않음 |
 | `python -m rby1_cable_assembly.baseline` | 구버전 명목 높이·0.35m 케이블 조건에서 케이블 유무를 선택해 실행 |
 | `python -m rby1_cable_assembly.height_baseline` | 선택한 공통 작업대 높이에 20자유도 결합 제어, 2m 물리 케이블과 telemetry를 조합해 실행 |
+| `python -m rby1_cable_assembly.triage` | height 실행 기록을 RL Triage 입력(`telemetry`·`configuration`·`context`)으로 변환. 실패 기록만 변환하고 성공·무효 기록에는 gate 판정만 남김. 범위는 [검증 기록](docs/TRIAGE-VALIDATION.md) |
 | `pytest` | 설정·기하·USD 스키마·분할·CLI·deadline 계약 검사 |
 
 높이 manifest는 **실행 후보 목록**이다. 생성 성공은 IK·충돌·파지·조립 성공을 뜻하지 않는다. A/B smoke도 케이블의 힘 전달 검사이며 로봇 조립 시험이 아니다.
